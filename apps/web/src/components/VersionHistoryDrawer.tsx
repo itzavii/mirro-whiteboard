@@ -70,7 +70,7 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = ({
   };
 
   return (
-    <aside className="w-80 bg-white border-l border-slate-200 flex flex-col h-full z-20 shadow-lg">
+    <aside className="w-80 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 shrink-0 z-20 shadow-lg">
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <History className="w-4 h-4 text-indigo-600" />

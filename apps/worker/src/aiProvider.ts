@@ -72,14 +72,16 @@ async function callGeminiJson<T>(
   systemPrompt: string,
   userPrompt: string,
   schema: z.ZodType<T>,
+  modelOverride?: string,
 ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
   if (!workerConfig.geminiApiKey) {
     return { ok: false, reason: 'missing_api_key' };
   }
 
+  const model = modelOverride ?? workerConfig.geminiModel;
   const endpoint =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${encodeURIComponent(workerConfig.geminiModel)}:generateContent` +
+    `${encodeURIComponent(model)}:generateContent` +
     `?key=${encodeURIComponent(workerConfig.geminiApiKey)}`;
 
   try {
@@ -105,6 +107,9 @@ async function callGeminiJson<T>(
     });
 
     if (!res.ok) {
+      if (res.status === 404 && !modelOverride && model !== 'gemini-2.5-flash') {
+        return callGeminiJson(systemPrompt, userPrompt, schema, 'gemini-2.5-flash');
+      }
       const errText = await res.text().catch(() => '');
       return {
         ok: false,

@@ -8,5 +8,5 @@ export const workerConfig = {
     process.env.DATABASE_URL ?? 'postgresql://mirro:mirro@localhost:5432/mirro',
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? '',
-  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-2.0-flash',
+  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
 };

@@ -2,6 +2,13 @@ import * as Y from 'yjs';
 
 export type TemplateId = 'sprint-retro' | 'user-journey';
 
+export interface WorldBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 interface TemplateItem {
   id?: string;
   type: 'sticky' | 'rect' | 'ellipse' | 'text' | 'connector' | 'frame';
@@ -44,15 +51,88 @@ function addItemToYDoc(
   return id;
 }
 
+function computeNonOverlappingOrigin(
+  objectsMap: Y.Map<Y.Map<unknown>>,
+  desiredCenter: { x: number; y: number },
+  templateW: number,
+  templateH: number,
+): { ox: number; oy: number } {
+  const candMinX = Math.round(desiredCenter.x - templateW / 2);
+  const candMinY = Math.round(desiredCenter.y - templateH / 2);
+  const candMaxX = candMinX + templateW;
+  const candMaxY = candMinY + templateH;
+
+  let hasCollision = false;
+  let globalMaxX = -Infinity;
+  let globalMinY = Infinity;
+
+  objectsMap.forEach((yObj) => {
+    const type = yObj.get('type');
+    if (type === 'connector') return;
+    const x = Number(yObj.get('x') ?? 0);
+    const y = Number(yObj.get('y') ?? 0);
+    const w = Number(yObj.get('w') ?? 180);
+    const h = Number(yObj.get('h') ?? 120);
+
+    globalMaxX = Math.max(globalMaxX, x + w);
+    globalMinY = Math.min(globalMinY, y);
+
+    if (
+      candMinX - 40 < x + w &&
+      candMaxX + 40 > x &&
+      candMinY - 40 < y + h &&
+      candMaxY + 40 > y
+    ) {
+      hasCollision = true;
+    }
+  });
+
+  if (!hasCollision || !Number.isFinite(globalMaxX)) {
+    return { ox: Math.round(desiredCenter.x), oy: Math.round(desiredCenter.y) };
+  }
+
+  // Place cleanly to the right of existing board bounding box
+  const shiftedMinX = Math.round(globalMaxX + 140);
+  const shiftedMinY = Number.isFinite(globalMinY)
+    ? Math.round(globalMinY)
+    : candMinY;
+  return {
+    ox: shiftedMinX + Math.round(templateW / 2),
+    oy: shiftedMinY + Math.round(templateH / 2),
+  };
+}
+
 export function insertBoardTemplate(
   doc: Y.Doc,
   template: TemplateId,
   originPoint: { x: number; y: number },
-): void {
+): WorldBox {
   const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
   const now = new Date().toISOString();
-  const ox = Math.round(originPoint.x);
-  const oy = Math.round(originPoint.y);
+
+  const dims =
+    template === 'sprint-retro'
+      ? { w: 1020, h: 440 }
+      : { w: 1040, h: 260 };
+
+  const { ox, oy } = computeNonOverlappingOrigin(
+    objectsMap,
+    originPoint,
+    dims.w,
+    dims.h,
+  );
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const track = (x: number, y: number, w: number, h: number) => {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + w);
+    maxY = Math.max(maxY, y + h);
+  };
 
   doc.transact(() => {
     if (template === 'sprint-retro') {
@@ -86,6 +166,7 @@ export function insertBoardTemplate(
       columns.forEach((col, idx) => {
         const fx = ox - 510 + idx * 350;
         const fy = oy - 220;
+        track(fx, fy - 28, 320, 468);
         addItemToYDoc(
           objectsMap,
           {
@@ -130,6 +211,7 @@ export function insertBoardTemplate(
     stages.forEach((stage, idx) => {
       const sx = ox - 520 + idx * 280;
       const sy = oy - 130;
+      track(sx, sy, 200, 260);
       const stageId = addItemToYDoc(
         objectsMap,
         {
@@ -178,4 +260,6 @@ export function insertBoardTemplate(
       );
     }
   }, 'local-user');
+
+  return { minX, minY, maxX, maxY };
 }

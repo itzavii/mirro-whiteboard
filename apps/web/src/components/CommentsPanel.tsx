@@ -62,9 +62,8 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
     setBody((prev) => prev.replace(/@([^\s]*)$/, `@${handle} `));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!body.trim() || !canComment) return;
+  const submitComment = async () => {
+    if (!body.trim() || !canComment || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -84,6 +83,11 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitComment();
+  };
+
   const handleToggleResolved = async (comment: BoardComment) => {
     if (!canComment) return;
     try {
@@ -97,7 +101,7 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
   const visibleComments = comments.filter((c) => showResolved || !c.resolved);
 
   return (
-    <aside className="w-84 bg-white border-l border-slate-200 flex flex-col h-full z-20 shadow-lg">
+    <aside className="w-84 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 shrink-0 z-20 shadow-lg">
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <MessageSquare className="w-4 h-4 text-indigo-600" />
@@ -223,7 +227,17 @@ export const CommentsPanel: React.FC<CommentsPanelProps> = ({
               rows={2}
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              placeholder="Write a comment (type @ to mention)..."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (matchingMembers.length > 0) {
+                    insertMention(matchingMembers[0]);
+                  } else {
+                    void submitComment();
+                  }
+                }
+              }}
+              placeholder="Write a comment (@ to mention, Enter to send)..."
               className="flex-1 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button

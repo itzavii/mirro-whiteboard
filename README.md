@@ -51,7 +51,7 @@ Open `http://localhost:5173` in your browser.
 | `ENABLE_EVAL_HOOKS` | `true` | No | Enables `/api/eval/session` and REST object hooks (`true` / `false`) |
 | `COMPACT_THRESHOLD` | `50` | No | Number of `board_updates` before automatic `board_snapshots` compaction |
 | `GEMINI_API_KEY` | *(empty)* | No | Google Gemini API key (if omitted, worker uses deterministic fallback) |
-| `GEMINI_MODEL` | `gemini-2.0-flash` | No | Gemini model name for `generativelanguage.googleapis.com` |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | No | Gemini model name for `generativelanguage.googleapis.com` |
 
 ### Frontend (`apps/web`)
 | Variable | Default (Dev Proxy) | Production Example | Description |
