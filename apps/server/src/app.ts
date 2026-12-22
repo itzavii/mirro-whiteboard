@@ -1,14 +1,14 @@
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
-import { config } from './config';
-import { aiRouter } from './routes/ai';
-import { authRouter } from './routes/auth';
-import { boardsRouter, shareRouter } from './routes/boards';
-import { commentsRouter } from './routes/comments';
-import { evalRouter } from './routes/eval';
-import { notificationsRouter } from './routes/notifications';
-import { versionsRouter } from './routes/versions';
-import { workspacesRouter } from './routes/workspaces';
+import { config } from './config.js';
+import { aiRouter } from './routes/ai.js';
+import { authRouter } from './routes/auth.js';
+import { boardsRouter, shareRouter } from './routes/boards.js';
+import { commentsRouter } from './routes/comments.js';
+import { evalRouter } from './routes/eval.js';
+import { notificationsRouter } from './routes/notifications.js';
+import { versionsRouter } from './routes/versions.js';
+import { workspacesRouter } from './routes/workspaces.js';
 
 export function createApp() {
   const app = express();

@@ -10,8 +10,8 @@ import {
   CreateBoardObjectInput,
   UpdateBoardObjectInput,
 } from '@mirro/shared';
-import { config } from '../config';
-import { pool } from '../db/pool';
+import { config } from '../config.js';
+import { pool } from '../db/pool.js';
 
 export const HYDRATION_ORIGIN = 'hydration';
 export const REDIS_SYNC_ORIGIN = 'redis-sync';

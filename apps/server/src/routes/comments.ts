@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { CreateCommentSchema, UpdateCommentSchema } from '@mirro/shared';
-import { pool } from '../db/pool';
-import { authenticate, requireBoardRole } from '../middleware/auth';
-import { parseBody } from '../utils/validation';
+import { pool } from '../db/pool.js';
+import { authenticate, requireBoardRole } from '../middleware/auth.js';
+import { parseBody } from '../utils/validation.js';
 
 export const commentsRouter = Router();
 

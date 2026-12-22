@@ -5,16 +5,16 @@ import {
   AiUndoResponse,
   CreateAiJobSchema,
 } from '@mirro/shared';
-import { aiBridge } from '../ai/aiBridge';
-import { docManager } from '../crdt/docManager';
-import { pool } from '../db/pool';
+import { aiBridge } from '../ai/aiBridge.js';
+import { docManager } from '../crdt/docManager.js';
+import { pool } from '../db/pool.js';
 import {
   authenticate,
   authenticateSse,
   requireBoardRole,
-} from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
-import { isValidUuid, parseBody } from '../utils/validation';
+} from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { isValidUuid, parseBody } from '../utils/validation.js';
 
 export const aiRouter = Router();
 

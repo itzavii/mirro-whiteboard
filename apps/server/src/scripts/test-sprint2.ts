@@ -9,12 +9,12 @@ import WebSocket from 'ws';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
-import { createApp } from '../app';
-import { config } from '../config';
-import { runMigrations } from '../db/migrate';
-import { pool } from '../db/pool';
-import { syncChannelFor } from '../realtime/redisPubSub';
-import { setupRealtimeServer } from '../realtime/wsServer';
+import { createApp } from '../app.js';
+import { config } from '../config.js';
+import { runMigrations } from '../db/migrate.js';
+import { pool } from '../db/pool.js';
+import { syncChannelFor } from '../realtime/redisPubSub.js';
+import { setupRealtimeServer } from '../realtime/wsServer.js';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;

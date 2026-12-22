@@ -8,11 +8,11 @@ import {
   EvalSessionResponse,
   UpdateBoardObjectSchema,
 } from '@mirro/shared';
-import { docManager } from '../crdt/docManager';
-import { pool } from '../db/pool';
-import { authenticate, requireBoardRole } from '../middleware/auth';
-import { signAuthToken } from '../utils/jwt';
-import { parseBody } from '../utils/validation';
+import { docManager } from '../crdt/docManager.js';
+import { pool } from '../db/pool.js';
+import { authenticate, requireBoardRole } from '../middleware/auth.js';
+import { signAuthToken } from '../utils/jwt.js';
+import { parseBody } from '../utils/validation.js';
 
 export const evalRouter = Router();
 

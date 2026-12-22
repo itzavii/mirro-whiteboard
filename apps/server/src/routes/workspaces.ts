@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { CreateWorkspaceSchema, UpdateWorkspaceSchema } from '@mirro/shared';
-import { pool } from '../db/pool';
-import { authenticate } from '../middleware/auth';
-import { isValidUuid, parseBody } from '../utils/validation';
+import { pool } from '../db/pool.js';
+import { authenticate } from '../middleware/auth.js';
+import { isValidUuid, parseBody } from '../utils/validation.js';
 
 export const workspacesRouter = Router();
 

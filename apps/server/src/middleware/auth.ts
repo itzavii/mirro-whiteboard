@@ -1,8 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import { BoardRole } from '@mirro/shared';
-import { pool } from '../db/pool';
-import { verifyAuthToken } from '../utils/jwt';
-import { isValidUuid } from '../utils/validation';
+import { pool } from '../db/pool.js';
+import { verifyAuthToken } from '../utils/jwt.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export interface AuthenticatedUser {
   id: string;

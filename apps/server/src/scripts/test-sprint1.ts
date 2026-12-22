@@ -1,9 +1,9 @@
 import assert from 'assert';
 import { AddressInfo } from 'net';
-import { createApp } from '../app';
-import { docManager } from '../crdt/docManager';
-import { runMigrations } from '../db/migrate';
-import { pool } from '../db/pool';
+import { createApp } from '../app.js';
+import { docManager } from '../crdt/docManager.js';
+import { runMigrations } from '../db/migrate.js';
+import { pool } from '../db/pool.js';
 
 async function requestJson(
   baseUrl: string,

@@ -7,7 +7,7 @@ import type {
   AiSummaryResult,
   BoardObject,
 } from '@mirro/shared';
-import { workerConfig } from './config';
+import { workerConfig } from './config.js';
 
 // --- Strict Zod Schemas for AI Outputs ---
 const ClusterOutputSchema = z.object({

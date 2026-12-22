@@ -14,9 +14,9 @@ import {
   BoardObjectTypeSchema,
   CreateAiJobInput,
 } from '@mirro/shared';
-import { config } from '../config';
-import { docManager } from '../crdt/docManager';
-import { pool } from '../db/pool';
+import { config } from '../config.js';
+import { docManager } from '../crdt/docManager.js';
+import { pool } from '../db/pool.js';
 
 class AiServerBridge {
   private queue: Queue | null = null;

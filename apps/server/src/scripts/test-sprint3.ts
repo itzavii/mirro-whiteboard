@@ -8,12 +8,12 @@ import WebSocket from 'ws';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { BOARD_OBJECT_TYPES } from '@mirro/shared';
-import { createApp } from '../app';
-import { config } from '../config';
-import { docManager } from '../crdt/docManager';
-import { runMigrations } from '../db/migrate';
-import { pool } from '../db/pool';
-import { setupRealtimeServer } from '../realtime/wsServer';
+import { createApp } from '../app.js';
+import { config } from '../config.js';
+import { docManager } from '../crdt/docManager.js';
+import { runMigrations } from '../db/migrate.js';
+import { pool } from '../db/pool.js';
+import { setupRealtimeServer } from '../realtime/wsServer.js';
 
 const MESSAGE_SYNC = 0;
 

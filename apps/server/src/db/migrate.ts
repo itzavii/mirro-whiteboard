@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AI_SYSTEM_USER_EMAIL, AI_SYSTEM_USER_NAME } from '@mirro/shared';
-import { pool } from './pool';
+import { pool } from './pool.js';
 
 function resolveSchemaPath(): string {
   const localPath = path.join(__dirname, 'schema.sql');

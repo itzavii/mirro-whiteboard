@@ -7,17 +7,17 @@ import { WebSocket, WebSocketServer } from 'ws';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
-import { config } from '../config';
+import { config } from '../config.js';
 import {
   BoardUpdateEvent,
   docManager,
   REDIS_SYNC_ORIGIN,
-} from '../crdt/docManager';
-import { pool } from '../db/pool';
-import { AuthenticatedUser } from '../middleware/auth';
-import { verifyAuthToken } from '../utils/jwt';
-import { isValidUuid } from '../utils/validation';
-import { RedisRealtimeBus } from './redisPubSub';
+} from '../crdt/docManager.js';
+import { pool } from '../db/pool.js';
+import { AuthenticatedUser } from '../middleware/auth.js';
+import { verifyAuthToken } from '../utils/jwt.js';
+import { isValidUuid } from '../utils/validation.js';
+import { RedisRealtimeBus } from './redisPubSub.js';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;

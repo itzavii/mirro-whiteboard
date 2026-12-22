@@ -9,7 +9,7 @@
     "packages/shared"
   ],
   "scripts": {
-    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/server && npm run build --workspace=apps/worker && npm run build --workspace=apps/web",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/worker && npm run build --workspace=apps/server && npm run build --workspace=apps/web",
     "dev:server": "npm run dev --workspace=apps/server",
     "dev:worker": "npm run dev --workspace=apps/worker",
     "dev:web": "npm run dev --workspace=apps/web",

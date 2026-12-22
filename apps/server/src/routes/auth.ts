@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { LoginSchema, RegisterSchema } from '@mirro/shared';
-import { pool } from '../db/pool';
-import { authenticate } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
-import { signAuthToken } from '../utils/jwt';
-import { parseBody } from '../utils/validation';
+import { pool } from '../db/pool.js';
+import { authenticate } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { signAuthToken } from '../utils/jwt.js';
+import { parseBody } from '../utils/validation.js';
 
 export const authRouter = Router();
 

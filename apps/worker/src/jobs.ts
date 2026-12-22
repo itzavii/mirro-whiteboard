@@ -19,8 +19,8 @@ import {
   generateCritiqueComments,
   generateDiagramOps,
   generateSummaryOps,
-} from './aiProvider';
-import { workerConfig } from './config';
+} from './aiProvider.js';
+import { workerConfig } from './config.js';
 
 export interface AiQueueJobPayload {
   jobId: string;

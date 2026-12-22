@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { pool } from '../db/pool';
-import { authenticate } from '../middleware/auth';
-import { isValidUuid } from '../utils/validation';
+import { pool } from '../db/pool.js';
+import { authenticate } from '../middleware/auth.js';
+import { isValidUuid } from '../utils/validation.js';
 
 export const notificationsRouter = Router();
 
