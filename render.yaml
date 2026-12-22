@@ -1,0 +1,66 @@
+databases:
+  - name: mirro-db
+    plan: free
+    databaseName: mirro
+    user: mirro
+
+services:
+  - type: keyvalue
+    name: mirro-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+
+  - type: web
+    name: mirro-server
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build --workspace=packages/shared && npm run build --workspace=apps/server
+    startCommand: npm run start --workspace=apps/server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mirro-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: mirro-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: COMPACT_THRESHOLD
+        value: "50"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+
+  - type: worker
+    name: mirro-worker
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build --workspace=packages/shared && npm run build --workspace=apps/worker
+    startCommand: npm run start --workspace=apps/worker
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mirro-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: mirro-redis
+          property: connectionString
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash

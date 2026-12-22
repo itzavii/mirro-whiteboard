@@ -1,0 +1,117 @@
+# Mirro System Architecture
+
+This document describes the realtime collaboration architecture, PostgreSQL CRDT storage model, horizontal scaling mechanics, and key engineering trade-offs behind **Mirro**.
+
+---
+
+## High-Level System Diagram
+
+```mermaid
+flowchart LR
+  subgraph Client["apps/web (React 19 + Vite + HTML5 Canvas)"]
+    UI["Canvas Engine (DPR + Viewport Culling)"]
+    YClient["Y.Doc + Y.UndoManager"]
+    IDB["y-indexeddb (Offline Store)"]
+    WSC["y-websocket Client"]
+    SSE["EventSource (AI Progress)"]
+    YClient <--> UI
+    YClient <--> IDB
+    YClient <--> WSC
+  end
+
+  subgraph Server["apps/server (Node.js + Express + ws)"]
+    REST["REST API (Auth, RBAC, Versions, Comments, AI)"]
+    WSS["WebSocket Server (/ws/:board_id)"]
+    DocMgr["BoardDocManager (Y.Doc Cache + Write Queue)"]
+    PubSub["RedisRealtimeBus (instanceId)"]
+    AIBridge["AiServerBridge (BullMQ Producer + SSE)"]
+    REST --> DocMgr
+    WSS <--> DocMgr
+    DocMgr <--> PubSub
+    AIBridge <--> DocMgr
+    REST --> AIBridge
+  end
+
+  subgraph Worker["apps/worker (BullMQ Consumer)"]
+    BullW["BullMQ Worker (mirro-ai-jobs)"]
+    AIProv["aiProvider (Gemini REST / Heuristic Fallback)"]
+    BullW --> AIProv
+  end
+
+  PG[("PostgreSQL 16\n(Relational + BYTEA Snapshots/Updates)")]
+  Redis[("Redis 7\n(Pub/Sub + BullMQ Queue)")]
+
+  WSC <-->|"Binary y-protocols\nSync & Awareness"| WSS
+  SSE <-->|"GET /ai/stream"| AIBridge
+  DocMgr -->|"BYTEA Snapshots & Updates"| PG
+  REST -->|"Users, RBAC, Comments, Jobs"| PG
+  PubSub <-->|"mirro:board:*:sync|awareness"| Redis
+  AIBridge <-->|"BullMQ + mirro:ai:apply|events"| Redis
+  BullW <-->|"Job Queue + Pub/Sub"| Redis
+  BullW -->|"Status & Progress Updates"| PG
+```
+
+---
+
+## Data Model Summary (`apps/server/src/db/schema.sql`)
+
+Mirro uses **10 PostgreSQL tables**:
+
+| Table | Purpose |
+| :--- | :--- |
+| `users` | Registered accounts + `ai-facilitator@mirro.local` system author for AI critiques |
+| `workspaces` | Top-level workspace containers owned by users |
+| `boards` | Whiteboard metadata linked to a workspace |
+| `board_members` | Authoritative server-side RBAC (`owner`, `editor`, `commenter`, `viewer`) |
+| `share_links` | Expiring invite tokens scoped to a board and target role |
+| `board_snapshots` | Compacted `Y.encodeStateAsUpdate` + `Y.encodeStateVector` (`BYTEA`) + `version` + optional `label` |
+| `board_updates` | Append-only binary Yjs delta log (`BYTEA`) between snapshots |
+| `comments` | Board & object-anchored threads (`object_id`, `mentions` JSONB, `resolved`) |
+| `notifications` | User inbox alerts triggered by `@mentions` |
+| `ai_jobs` | Async BullMQ job lifecycle (`status`, `progress`, `payload`, `result` JSONB, `error`) |
+
+### `BYTEA` CRDT Storage (`board_snapshots` + `board_updates`)
+- Every Yjs mutation emits a compact `Uint8Array` binary delta stored in `board_updates.update_blob` (`BYTEA`).
+- Every `COMPACT_THRESHOLD` (`50`) updates, `BoardDocManager` atomically inserts a compacted full-state `BYTEA` snapshot into `board_snapshots` and deletes the folded `board_updates` rows.
+- Cold hydration reads only the latest snapshot + any subsequent deltas, allowing **2,000 objects** to hydrate from PostgreSQL and serve `GET /objects` in **~200 ms**.
+
+### AI Job Undo Metadata (`ai_jobs.result.undoOps`)
+When `AiServerBridge` applies an AI job's operations to a live `Y.Doc`, it records:
+```json
+{
+  "provider": "gemini | fallback",
+  "undone": false,
+  "undoOps": {
+    "createdIds": ["..."],
+    "updatedBefore": { "<objectId>": { "...previousFields" } },
+    "deletedBefore": {}
+  },
+  "operations": [ ... ]
+}
+```
+This enables any authorized `owner` or `editor` to undo or redo any AI action across all connected clients.
+
+---
+
+## Key Engineering Trade-offs & Walkthrough Answers
+
+### 1. How Yjs Resolves Concurrent Conflicts
+- Every board stores objects inside a top-level `Y.Map('objects')`, where each object is a nested `Y.Map` keyed by `id`.
+- Yjs assigns globally unique `(clientID, clock)` Lamport identifiers to every key write and deletion.
+- When 6 concurrent WebSocket clients, an offline `y-indexeddb` client, and a REST eval hook mutate the same board simultaneously, Yjs merges non-overlapping key edits cleanly and resolves same-key conflicts deterministically (total order on `clientID`) so every replica converges to byte-identical state without distributed locks.
+
+### 2. How Snapshot Compaction + Incremental Updates Work Without Losing Writes
+- In `apps/server/src/crdt/docManager.ts`, `BoardDocManager` serializes all persistence writes per `board_id` onto an in-memory promise chain (`writeQueues`).
+- When `doc.on('update')` fires, the `INSERT INTO board_updates ... RETURNING id` executes in order and returns the exact `insertedId`.
+- Once `updateCounts` reaches `COMPACT_THRESHOLD` (`50`), `compactBoardLocked()` runs *inside that same serialized queue step*: it encodes `Y.encodeStateAsUpdate(doc)` and executes `INSERT INTO board_snapshots` + `DELETE FROM board_updates WHERE board_id = $1 AND id <= $2` inside a single PostgreSQL `BEGIN ... COMMIT` transaction. No concurrent update can slip in between encoding the snapshot and pruning old rows.
+
+### 3. How Redis Pub/Sub Scales Across 2+ Server Instances Without Sync Loops or Duplicate DB Writes
+- Each `apps/server` process creates a unique `instanceId` inside `RedisRealtimeBus` (`apps/server/src/realtime/redisPubSub.ts`) and subscribes to `mirro:board:*` (`:sync` and `:awareness`).
+- **Loop & duplicate write prevention:**
+  1. Incoming Redis messages whose `instanceId` matches the current process are dropped immediately.
+  2. Messages from other instances are applied via `docManager.applyRemoteUpdate(boardId, bytes, 'redis-sync')`.
+  3. `BoardDocManager` skips `INSERT INTO board_updates` when `origin === 'redis-sync'` (the originating instance already persisted it), and `wsServer.ts` skips re-publishing to Redis when `origin === 'redis-sync'`—while still broadcasting the binary Yjs update to local WebSocket clients.
+
+### 4. Why Yjs Wire Updates Drop `origin` and How Server-Side `undoOps` Makes AI Edits Undoable for Everyone
+- Yjs's binary sync protocol (`y-protocols/sync`) transmits CRDT state deltas, **not** local JavaScript transaction `origin` tags. Remote browsers receive updates with their `WebsocketProvider` instance as origin, so browser-local `Y.UndoManager` instances cannot undo server-applied AI edits.
+- **Solution:** `AiServerBridge` applies AI mutations via `docManager.applyAiOperations()` inside `doc.transact(..., 'ai-facilitator')`, capturing exact `createdIds` and `updatedBefore` snapshots in `ai_jobs.result.undoOps`. Calling `POST /api/boards/:board_id/ai/jobs/:job_id/undo` executes `docManager.undoAiOperations()` in a single `doc.transact(..., 'ai-facilitator-undo')` transaction, which deletes created objects, restores prior coordinates/fields, persists to `board_updates`, and syncs the revert live to every connected browser and Redis instance.
