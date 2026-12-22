@@ -16,6 +16,7 @@ import {
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { isValidUuid, parseBody } from '../utils/validation.js';
 
+export const aiStreamRouter = Router();
 export const aiRouter = Router();
 
 const aiJobRateLimiter = createRateLimiter({
@@ -34,7 +35,7 @@ function formatJobResponse(row: AiJobRecord) {
   };
 }
 
-aiRouter.get(
+aiStreamRouter.get(
   '/:board_id/ai/stream',
   authenticateSse,
   requireBoardRole(['owner', 'editor', 'commenter', 'viewer']),

@@ -502,8 +502,8 @@ export const BoardPage: React.FC<BoardPageProps> = ({
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 overflow-hidden">
       {/* Top Bar */}
-      <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20 overflow-x-auto">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={onBackToDashboard}

@@ -1,7 +1,7 @@
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
 import { config } from './config.js';
-import { aiRouter } from './routes/ai.js';
+import { aiRouter, aiStreamRouter } from './routes/ai.js';
 import { authRouter } from './routes/auth.js';
 import { boardsRouter, shareRouter } from './routes/boards.js';
 import { commentsRouter } from './routes/comments.js';
@@ -22,6 +22,7 @@ export function createApp() {
 
   app.use('/api/auth', authRouter);
   app.use('/api/workspaces', workspacesRouter);
+  app.use('/api/boards', aiStreamRouter);
   app.use('/api/boards', boardsRouter);
   app.use('/api/boards', versionsRouter);
   app.use('/api/boards', commentsRouter);
