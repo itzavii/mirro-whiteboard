@@ -1,0 +1,17 @@
+{
+  "name": "mirro-whiteboard",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/server",
+    "apps/worker",
+    "packages/shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/server && npm run build --workspace=apps/worker && npm run build --workspace=apps/web",
+    "dev:server": "npm run dev --workspace=apps/server",
+    "migrate": "npm run migrate --workspace=apps/server",
+    "test:sprint1": "npm run test:sprint1 --workspace=apps/server"
+  }
+}
