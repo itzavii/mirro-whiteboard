@@ -1,5 +1,6 @@
 import type {
   AiJobRecord,
+  AiUndoResponse,
   BoardComment,
   BoardMemberSummary,
   BoardRole,
@@ -284,7 +285,7 @@ export const api = {
     );
   },
   undoAiJob(boardId: string, jobId: string, tokenOverride?: string) {
-    return apiFetch<{ job_id: string; undone: boolean }>(
+    return apiFetch<AiUndoResponse>(
       `/api/boards/${boardId}/ai/jobs/${jobId}/undo`,
       { method: 'POST' },
       tokenOverride,

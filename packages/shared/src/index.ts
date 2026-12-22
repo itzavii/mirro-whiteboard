@@ -249,10 +249,32 @@ export type AiObjectOperation =
       id: string;
     };
 
+export const AiObjectOperationSchema: z.ZodType<AiObjectOperation> = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('create'),
+    id: z.string().min(1),
+    object: z.record(z.unknown()),
+  }),
+  z.object({
+    op: z.literal('update'),
+    id: z.string().min(1),
+    fields: z.record(z.unknown()),
+  }),
+  z.object({
+    op: z.literal('delete'),
+    id: z.string().min(1),
+  }),
+]);
+
 export interface AiCommentOperation {
   object_id: string | null;
   body: string;
 }
+
+export const AiCommentOperationSchema = z.object({
+  object_id: z.string().min(1).nullable(),
+  body: z.string().min(1).max(4000),
+});
 
 export interface AiSummaryResult {
   title: string;
@@ -261,14 +283,28 @@ export interface AiSummaryResult {
   actionItems: string[];
 }
 
+export const AiSummaryResultSchema = z.object({
+  title: z.string().min(1),
+  keyThemes: z.array(z.string()),
+  decisions: z.array(z.string()),
+  actionItems: z.array(z.string()),
+});
+
+export interface AiUndoConflict {
+  id: string;
+  reason: string;
+}
+
 export interface AiUndoOps {
   createdIds: string[];
   updatedBefore: Record<string, Record<string, unknown>>;
   deletedBefore: Record<string, Record<string, unknown>>;
+  afterSnapshots?: Record<string, Record<string, unknown>>;
 }
 
 export interface AiJobResult {
   provider: AiProvider;
+  fallback_reason?: string | null;
   summary?: AiSummaryResult;
   commentsCreated?: number;
   clustersCount?: number;
@@ -276,6 +312,18 @@ export interface AiJobResult {
   undoOps?: AiUndoOps;
   operations?: AiObjectOperation[];
   undone?: boolean;
+  lastUndoResult?: {
+    revertedIds: string[];
+    conflicts: AiUndoConflict[];
+  };
+}
+
+export interface AiUndoResponse {
+  job_id: string;
+  undone: boolean;
+  revertedIds: string[];
+  conflicts: AiUndoConflict[];
+  alreadyUndone: boolean;
 }
 
 export interface AiApplyMessage {
@@ -284,6 +332,7 @@ export interface AiApplyMessage {
   userId: string;
   type: AiJobType;
   provider: AiProvider;
+  fallback_reason?: string | null;
   operations: AiObjectOperation[];
   comments: AiCommentOperation[];
   summary?: AiSummaryResult;
@@ -291,12 +340,28 @@ export interface AiApplyMessage {
   nodesCreated?: number;
 }
 
+export const AiApplyMessageSchema = z.object({
+  jobId: z.string().uuid(),
+  boardId: z.string().uuid(),
+  userId: z.string().uuid(),
+  type: AiJobTypeSchema,
+  provider: AiProviderSchema,
+  fallback_reason: z.string().nullable().optional(),
+  operations: z.array(AiObjectOperationSchema),
+  comments: z.array(AiCommentOperationSchema),
+  summary: AiSummaryResultSchema.optional(),
+  clustersCount: z.number().int().nonnegative().optional(),
+  nodesCreated: z.number().int().nonnegative().optional(),
+});
+
 export interface AiProgressEvent {
   boardId: string;
   jobId: string;
   type: AiJobType;
   status: AiJobStatus;
   progress: number;
+  provider?: AiProvider;
+  fallback_reason?: string | null;
   result?: AiJobResult;
   error?: string | null;
   commentsAdded?: boolean;

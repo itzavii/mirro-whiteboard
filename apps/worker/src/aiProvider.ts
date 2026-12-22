@@ -238,6 +238,7 @@ export async function generateClusterOps(
   selectedIds?: string[],
 ): Promise<{
   provider: AiProvider;
+  fallbackReason: string | null;
   operations: AiObjectOperation[];
   clustersCount: number;
 }> {
@@ -248,7 +249,12 @@ export async function generateClusterOps(
   );
 
   if (stickies.length === 0) {
-    return { provider: 'fallback', operations: [], clustersCount: 0 };
+    return {
+      provider: 'fallback',
+      fallbackReason: 'no_stickies_on_board',
+      operations: [],
+      clustersCount: 0,
+    };
   }
 
   const stickyById = new Map(stickies.map((s) => [s.id, s]));
@@ -261,6 +267,7 @@ export async function generateClusterOps(
   );
 
   let provider: AiProvider = 'fallback';
+  let fallbackReason: string | null = geminiRes.ok ? null : geminiRes.reason;
   let rawClusters: Array<{ theme: string; objectIds: string[] }>;
 
   if (geminiRes.ok) {
@@ -284,6 +291,7 @@ export async function generateClusterOps(
       } else {
         rawClusters = heuristicCluster(stickies);
         provider = 'fallback';
+        fallbackReason = 'empty_gemini_clusters';
       }
     }
   } else {
@@ -365,6 +373,7 @@ export async function generateClusterOps(
 
   return {
     provider,
+    fallbackReason,
     operations,
     clustersCount: rawClusters.length,
   };
@@ -419,6 +428,7 @@ export async function generateDiagramOps(
   originY?: number,
 ): Promise<{
   provider: AiProvider;
+  fallbackReason: string | null;
   operations: AiObjectOperation[];
   nodesCreated: number;
 }> {
@@ -430,6 +440,7 @@ export async function generateDiagramOps(
   );
 
   const provider: AiProvider = geminiRes.ok ? 'gemini' : 'fallback';
+  const fallbackReason: string | null = geminiRes.ok ? null : geminiRes.reason;
   const spec = geminiRes.ok ? geminiRes.data : heuristicDiagram(cleanPrompt);
 
   const start = findFreeOrigin(allObjects, originX, originY);
@@ -532,6 +543,7 @@ export async function generateDiagramOps(
 
   return {
     provider,
+    fallbackReason,
     operations,
     nodesCreated: spec.nodes.length,
   };
@@ -585,6 +597,7 @@ export async function generateSummaryOps(
   originY?: number,
 ): Promise<{
   provider: AiProvider;
+  fallbackReason: string | null;
   summary: AiSummaryResult;
   operations: AiObjectOperation[];
 }> {
@@ -599,6 +612,7 @@ export async function generateSummaryOps(
   );
 
   const provider: AiProvider = geminiRes.ok ? 'gemini' : 'fallback';
+  const fallbackReason: string | null = geminiRes.ok ? null : geminiRes.reason;
   const summary: AiSummaryResult = geminiRes.ok
     ? geminiRes.data
     : heuristicSummary(allObjects);
@@ -655,7 +669,7 @@ export async function generateSummaryOps(
     });
   });
 
-  return { provider, summary, operations };
+  return { provider, fallbackReason, summary, operations };
 }
 
 // --- Bonus: Critique System Design ---
@@ -722,6 +736,7 @@ export async function generateCritiqueComments(
   allObjects: BoardObject[],
 ): Promise<{
   provider: AiProvider;
+  fallbackReason: string | null;
   comments: AiCommentOperation[];
 }> {
   const compactNodes = allObjects.slice(0, 80).map((o) => ({
@@ -740,6 +755,7 @@ export async function generateCritiqueComments(
 
   const validIds = new Set(allObjects.map((o) => o.id));
   const provider: AiProvider = geminiRes.ok ? 'gemini' : 'fallback';
+  const fallbackReason: string | null = geminiRes.ok ? null : geminiRes.reason;
   const findings = geminiRes.ok
     ? geminiRes.data.findings.map((f) => ({
         ...f,
@@ -755,5 +771,5 @@ export async function generateCritiqueComments(
     body: `[AI Critique • ${f.severity.toUpperCase()}] ${f.title}: ${f.recommendation}`,
   }));
 
-  return { provider, comments };
+  return { provider, fallbackReason, comments };
 }

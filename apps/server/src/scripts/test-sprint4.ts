@@ -1,13 +1,16 @@
 import assert from 'assert';
 import { ChildProcess, spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import http from 'http';
 import { AddressInfo } from 'net';
 import path from 'path';
+import Redis from 'ioredis';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import WebSocket from 'ws';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
+import { AI_APPLY_CHANNEL } from '@mirro/shared';
 import { aiBridge } from '../ai/aiBridge';
 import { createApp } from '../app';
 import { config } from '../config';
@@ -243,7 +246,14 @@ async function run() {
       clusterJobId,
       owner_token,
     );
-    const clusterProvider = (clusterJob.result as { provider?: string })?.provider;
+    const clusterProvider = clusterJob.provider as string;
+    if (clusterProvider === 'fallback') {
+      assert.ok(
+        typeof clusterJob.fallback_reason === 'string' &&
+          clusterJob.fallback_reason.length > 0,
+        'Fallback jobs must expose non-empty fallback_reason',
+      );
+    }
 
     const afterClusterGet = await requestJson(
       baseUrl,
@@ -285,6 +295,20 @@ async function run() {
     );
     assert.strictEqual(undoClusterRes.status, 200);
     assert.strictEqual(undoClusterRes.data.undone, true);
+    assert.strictEqual(undoClusterRes.data.alreadyUndone, false);
+    assert.ok(undoClusterRes.data.revertedIds.length >= 8);
+    assert.deepStrictEqual(undoClusterRes.data.conflicts, []);
+
+    const undoClusterAgain = await requestJson(
+      baseUrl,
+      `/api/boards/${board_id}/ai/jobs/${clusterJobId}/undo`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${editor_token}` },
+      },
+    );
+    assert.strictEqual(undoClusterAgain.status, 200);
+    assert.strictEqual(undoClusterAgain.data.alreadyUndone, true);
 
     await waitFor(
       () =>
@@ -440,6 +464,164 @@ async function run() {
     );
     console.log(
       `PASS [5] Bonus critique (provider=${critiqueProvider}) wrote ${commentsRes.data.comments.length} comment thread(s) to board`,
+    );
+
+    // --- 6. Multi-User Concurrent AI Undo Conflict Regression Test ---
+    const conflictEval = await requestJson(baseUrl, '/api/eval/session', {
+      method: 'POST',
+    });
+    assert.strictEqual(conflictEval.status, 201);
+    const cBoardId: string = conflictEval.data.board_id;
+    const cOwnerToken: string = conflictEval.data.owner_token;
+    const cEditorToken: string = conflictEval.data.editor_token;
+
+    const cOriginals: Array<{ id: string; x: number; y: number }> = [];
+    for (let i = 0; i < 4; i += 1) {
+      const r = await requestJson(baseUrl, `/api/boards/${cBoardId}/objects`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cOwnerToken}` },
+        body: JSON.stringify({
+          type: 'sticky',
+          x: i * 210,
+          y: 100,
+          w: 190,
+          h: 140,
+          text:
+            i < 2
+              ? `Postgres Redis API task ${i}`
+              : `Canvas UI UX layout task ${i}`,
+        }),
+      });
+      assert.strictEqual(r.status, 201);
+      cOriginals.push({ id: r.data.id, x: i * 210, y: 100 });
+    }
+
+    const cClusterRes = await requestJson(
+      baseUrl,
+      `/api/boards/${cBoardId}/ai/jobs`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cOwnerToken}` },
+        body: JSON.stringify({ type: 'cluster' }),
+      },
+    );
+    assert.strictEqual(cClusterRes.status, 202);
+    const cJobId: string = cClusterRes.data.job_id;
+    await waitForJobCompleted(baseUrl, cBoardId, cJobId, cOwnerToken);
+
+    // User A (editor) modifies 1 AI-updated sticky AFTER the AI job ran
+    const modifiedId = cOriginals[0].id;
+    const userAPatch = await requestJson(
+      baseUrl,
+      `/api/boards/${cBoardId}/objects/${modifiedId}`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${cEditorToken}` },
+        body: JSON.stringify({ x: 999, text: 'User A concurrent edit' }),
+      },
+    );
+    assert.strictEqual(userAPatch.status, 200);
+
+    // User B (owner) calls /undo -> unaffected revert, modifiedId preserved in conflicts
+    const conflictUndo1 = await requestJson(
+      baseUrl,
+      `/api/boards/${cBoardId}/ai/jobs/${cJobId}/undo`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cOwnerToken}` },
+      },
+    );
+    assert.strictEqual(conflictUndo1.status, 200);
+    assert.strictEqual(conflictUndo1.data.undone, true);
+    assert.strictEqual(conflictUndo1.data.alreadyUndone, false);
+    assert.ok(
+      conflictUndo1.data.conflicts.some(
+        (c: { id: string }) => c.id === modifiedId,
+      ),
+      'Modified object must appear in undo conflicts',
+    );
+    assert.ok(
+      conflictUndo1.data.revertedIds.length >= 3,
+      'Unaffected stickies and frames must be reverted',
+    );
+
+    const afterConflictGet = await requestJson(
+      baseUrl,
+      `/api/boards/${cBoardId}/objects`,
+      { headers: { Authorization: `Bearer ${cOwnerToken}` } },
+    );
+    assert.strictEqual(afterConflictGet.data.objects.length, 4);
+    const preservedObj = afterConflictGet.data.objects.find(
+      (o: { id: string }) => o.id === modifiedId,
+    );
+    assert.strictEqual(preservedObj.x, 999);
+    assert.strictEqual(preservedObj.text, 'User A concurrent edit');
+    const revertedOther = afterConflictGet.data.objects.find(
+      (o: { id: string }) => o.id === cOriginals[1].id,
+    );
+    assert.strictEqual(revertedOther.x, cOriginals[1].x);
+    assert.strictEqual(revertedOther.y, cOriginals[1].y);
+
+    // Repeated /undo must be idempotent
+    const conflictUndo2 = await requestJson(
+      baseUrl,
+      `/api/boards/${cBoardId}/ai/jobs/${cJobId}/undo`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cOwnerToken}` },
+      },
+    );
+    assert.strictEqual(conflictUndo2.status, 200);
+    assert.strictEqual(conflictUndo2.data.undone, true);
+    assert.strictEqual(conflictUndo2.data.alreadyUndone, true);
+    console.log(
+      `PASS [6] Conflict-safe AI undo preserved User A's edit (${modifiedId}), reverted ${conflictUndo1.data.revertedIds.length} unaffected objects, and remained idempotent`,
+    );
+
+    // --- 7. Safe Rate Limiting Headers & Malformed AI Payload Guard ---
+    const meRateRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${cOwnerToken}` },
+    });
+    assert.strictEqual(meRateRes.status, 200);
+    assert.ok(meRateRes.headers.get('x-ratelimit-limit'));
+
+    const rawPub = new Redis(config.redisUrl);
+    try {
+      const badJobId = randomUUID();
+      await rawPub.publish(
+        AI_APPLY_CHANNEL,
+        JSON.stringify({
+          jobId: badJobId,
+          boardId: cBoardId,
+          userId: randomUUID(),
+          type: 'diagram',
+          provider: 'fallback',
+          operations: [
+            {
+              op: 'create',
+              id: randomUUID(),
+              object: { type: 'invalid_shape_type', x: 0, y: 0 },
+            },
+          ],
+          comments: [],
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const objectsAfterMalformed = await requestJson(
+        baseUrl,
+        `/api/boards/${cBoardId}/objects`,
+        { headers: { Authorization: `Bearer ${cOwnerToken}` } },
+      );
+      assert.strictEqual(
+        objectsAfterMalformed.data.objects.length,
+        4,
+        'Malformed AI payload must never mutate Y.Doc',
+      );
+    } finally {
+      await rawPub.quit();
+    }
+    console.log(
+      'PASS [7] Auth/AI rate limit headers active & malformed AI apply payload rejected safely',
     );
 
     console.log('\nALL SPRINT 4 VERIFICATION CHECKS PASSED.');

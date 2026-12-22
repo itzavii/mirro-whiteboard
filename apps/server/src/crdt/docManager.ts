@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import * as Y from 'yjs';
 import {
   AiObjectOperation,
+  AiUndoConflict,
   AiUndoOps,
   BoardObject,
   BoardVersionSummary,
@@ -39,10 +40,37 @@ function formatOriginLabel(origin: unknown): string {
 
 function valuesEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null) {
-    return JSON.stringify(a) === JSON.stringify(b);
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== 'object' ||
+    typeof b !== 'object'
+  ) {
+    return false;
   }
-  return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!valuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (
+      !Object.prototype.hasOwnProperty.call(objB, k) ||
+      !valuesEqual(objA[k], objB[k])
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export class BoardDocManager extends EventEmitter {
@@ -463,11 +491,14 @@ export class BoardDocManager extends EventEmitter {
       createdIds: [],
       updatedBefore: {},
       deletedBefore: {},
+      afterSnapshots: {},
     };
 
     if (operations.length === 0) {
       return undoOps;
     }
+
+    const touchedIds = new Set<string>();
 
     doc.transact(() => {
       const now = new Date().toISOString();
@@ -483,6 +514,7 @@ export class BoardDocManager extends EventEmitter {
           if (op.object.createdAt === undefined) objMap.set('createdAt', now);
           if (op.object.updatedAt === undefined) objMap.set('updatedAt', now);
           undoOps.createdIds.push(op.id);
+          touchedIds.add(op.id);
         } else if (op.op === 'update') {
           const existing = objectsMap.get(op.id);
           if (!existing) continue;
@@ -497,6 +529,7 @@ export class BoardDocManager extends EventEmitter {
             existing.set(k, v);
           }
           existing.set('updatedAt', now);
+          touchedIds.add(op.id);
         } else if (op.op === 'delete') {
           const existing = objectsMap.get(op.id);
           if (!existing) continue;
@@ -507,49 +540,111 @@ export class BoardDocManager extends EventEmitter {
           objectsMap.delete(op.id);
         }
       }
+
+      for (const id of touchedIds) {
+        const liveObj = objectsMap.get(id);
+        if (liveObj) {
+          undoOps.afterSnapshots![id] = liveObj.toJSON() as Record<
+            string,
+            unknown
+          >;
+        }
+      }
     }, AI_FACILITATOR_ORIGIN);
 
     await this.waitForWrites(boardId);
     return undoOps;
   }
 
-  async undoAiOperations(boardId: string, undoOps: AiUndoOps): Promise<void> {
+  async undoAiOperations(
+    boardId: string,
+    undoOps: AiUndoOps,
+  ): Promise<{ revertedIds: string[]; conflicts: AiUndoConflict[] }> {
     const doc = await this.getOrLoadDoc(boardId);
     const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
 
+    const revertedIds: string[] = [];
+    const conflicts: AiUndoConflict[] = [];
+    const afterSnapshots = undoOps.afterSnapshots ?? {};
+
     doc.transact(() => {
       for (const createdId of undoOps.createdIds) {
+        const currentMap = objectsMap.get(createdId);
+        if (!currentMap) {
+          conflicts.push({
+            id: createdId,
+            reason: 'Object was already deleted by a collaborator',
+          });
+          continue;
+        }
+        const expectedAfter = afterSnapshots[createdId];
+        if (
+          expectedAfter &&
+          !valuesEqual(currentMap.toJSON(), expectedAfter)
+        ) {
+          conflicts.push({
+            id: createdId,
+            reason: 'Object was modified by a collaborator after AI creation',
+          });
+          continue;
+        }
         objectsMap.delete(createdId);
+        revertedIds.push(createdId);
       }
 
       for (const [id, beforeObj] of Object.entries(undoOps.updatedBefore)) {
-        let objMap = objectsMap.get(id);
-        if (!objMap) {
-          objMap = new Y.Map<unknown>();
-          objectsMap.set(id, objMap);
+        const currentMap = objectsMap.get(id);
+        if (!currentMap) {
+          conflicts.push({
+            id,
+            reason: 'Object was deleted by a collaborator after AI update',
+          });
+          continue;
         }
-        for (const key of Array.from(objMap.keys())) {
+        const expectedAfter = afterSnapshots[id];
+        if (
+          expectedAfter &&
+          !valuesEqual(currentMap.toJSON(), expectedAfter)
+        ) {
+          conflicts.push({
+            id,
+            reason: 'Object was modified by a collaborator after AI update',
+          });
+          continue;
+        }
+
+        for (const key of Array.from(currentMap.keys())) {
           if (!(key in beforeObj)) {
-            objMap.delete(key);
+            currentMap.delete(key);
           }
         }
         for (const [k, v] of Object.entries(beforeObj)) {
-          if (!valuesEqual(objMap.get(k), v)) {
-            objMap.set(k, v);
+          if (!valuesEqual(currentMap.get(k), v)) {
+            currentMap.set(k, v);
           }
         }
+        revertedIds.push(id);
       }
 
       for (const [id, deletedObj] of Object.entries(undoOps.deletedBefore)) {
+        if (objectsMap.has(id)) {
+          conflicts.push({
+            id,
+            reason: 'Object was recreated by a collaborator after AI deletion',
+          });
+          continue;
+        }
         const restored = new Y.Map<unknown>();
+        objectsMap.set(id, restored);
         for (const [k, v] of Object.entries(deletedObj)) {
           restored.set(k, v);
         }
-        objectsMap.set(id, restored);
+        revertedIds.push(id);
       }
     }, AI_FACILITATOR_UNDO_ORIGIN);
 
     await this.waitForWrites(boardId);
+    return { revertedIds, conflicts };
   }
 }
 

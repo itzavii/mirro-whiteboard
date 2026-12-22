@@ -3,10 +3,19 @@ import bcrypt from 'bcryptjs';
 import { LoginSchema, RegisterSchema } from '@mirro/shared';
 import { pool } from '../db/pool';
 import { authenticate } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { signAuthToken } from '../utils/jwt';
 import { parseBody } from '../utils/validation';
 
 export const authRouter = Router();
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.AUTH_RATE_LIMIT_MAX ?? 120) || 120,
+  message: 'Too many authentication requests, please slow down.',
+});
+
+authRouter.use(authRateLimiter);
 
 authRouter.post('/register', async (req, res, next) => {
   try {

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   AiJobRecord,
   AiJobResult,
+  AiUndoResponse,
   CreateAiJobSchema,
 } from '@mirro/shared';
 import { aiBridge } from '../ai/aiBridge';
@@ -12,9 +13,26 @@ import {
   authenticateSse,
   requireBoardRole,
 } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { isValidUuid, parseBody } from '../utils/validation';
 
 export const aiRouter = Router();
+
+const aiJobRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: Number(process.env.AI_RATE_LIMIT_MAX ?? 60) || 60,
+  keyGenerator: (req) => `ai:${req.user?.id ?? req.ip ?? 'unknown'}`,
+  message: 'Too many AI job requests, please wait a moment.',
+});
+
+function formatJobResponse(row: AiJobRecord) {
+  const result = row.result as AiJobResult | null;
+  return {
+    ...row,
+    provider: result?.provider ?? null,
+    fallback_reason: result?.fallback_reason ?? null,
+  };
+}
 
 aiRouter.get(
   '/:board_id/ai/stream',
@@ -40,6 +58,7 @@ aiRouter.use(authenticate);
 aiRouter.post(
   '/:board_id/ai/jobs',
   requireBoardRole(['owner', 'editor']),
+  aiJobRateLimiter,
   async (req, res, next) => {
     try {
       const body = parseBody(CreateAiJobSchema, req.body, res);
@@ -70,7 +89,7 @@ aiRouter.get(
          LIMIT 30`,
         [req.params.board_id],
       );
-      res.json({ jobs: result.rows });
+      res.json({ jobs: result.rows.map(formatJobResponse) });
     } catch (err) {
       next(err);
     }
@@ -97,7 +116,7 @@ aiRouter.get(
         res.status(404).json({ error: 'AI job not found' });
         return;
       }
-      res.json({ job: result.rows[0] });
+      res.json({ job: formatJobResponse(result.rows[0]) });
     } catch (err) {
       next(err);
     }
@@ -134,13 +153,27 @@ aiRouter.post(
         return;
       }
       if (result.undone) {
-        res.json({ job_id: jobId, undone: true });
+        const idempotentPayload: AiUndoResponse = {
+          job_id: jobId,
+          undone: true,
+          revertedIds: result.lastUndoResult?.revertedIds ?? [],
+          conflicts: result.lastUndoResult?.conflicts ?? [],
+          alreadyUndone: true,
+        };
+        res.json(idempotentPayload);
         return;
       }
 
-      await docManager.undoAiOperations(boardId, result.undoOps);
+      const { revertedIds, conflicts } = await docManager.undoAiOperations(
+        boardId,
+        result.undoOps,
+      );
 
-      const updatedResult: AiJobResult = { ...result, undone: true };
+      const updatedResult: AiJobResult = {
+        ...result,
+        undone: true,
+        lastUndoResult: { revertedIds, conflicts },
+      };
       await pool.query(
         `UPDATE ai_jobs
          SET result = $1::jsonb, updated_at = NOW()
@@ -154,10 +187,19 @@ aiRouter.post(
         type: job.type,
         status: 'completed',
         progress: 100,
+        provider: updatedResult.provider,
+        fallback_reason: updatedResult.fallback_reason ?? null,
         result: updatedResult,
       });
 
-      res.json({ job_id: jobId, undone: true });
+      const responsePayload: AiUndoResponse = {
+        job_id: jobId,
+        undone: true,
+        revertedIds,
+        conflicts,
+        alreadyUndone: false,
+      };
+      res.json(responsePayload);
     } catch (err) {
       next(err);
     }

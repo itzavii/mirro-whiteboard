@@ -8,8 +8,10 @@ import {
   AI_SYSTEM_USER_EMAIL,
   AI_SYSTEM_USER_NAME,
   AiApplyMessage,
+  AiApplyMessageSchema,
   AiJobResult,
   AiProgressEvent,
+  BoardObjectTypeSchema,
   CreateAiJobInput,
 } from '@mirro/shared';
 import { config } from '../config';
@@ -74,14 +76,68 @@ class AiServerBridge {
   }
 
   private async handleApplyMessage(raw: string): Promise<void> {
-    let msg: AiApplyMessage;
+    let rawJson: unknown;
     try {
-      msg = JSON.parse(raw) as AiApplyMessage;
+      rawJson = JSON.parse(raw);
     } catch {
       return;
     }
 
+    const parsedMsg = AiApplyMessageSchema.safeParse(rawJson);
+    if (!parsedMsg.success) {
+      const maybeId =
+        typeof rawJson === 'object' &&
+        rawJson !== null &&
+        'jobId' in rawJson &&
+        typeof (rawJson as { jobId?: unknown }).jobId === 'string'
+          ? (rawJson as { jobId: string }).jobId
+          : null;
+      const maybeBoardId =
+        typeof rawJson === 'object' &&
+        rawJson !== null &&
+        'boardId' in rawJson &&
+        typeof (rawJson as { boardId?: unknown }).boardId === 'string'
+          ? (rawJson as { boardId: string }).boardId
+          : null;
+      console.error('[aiBridge] rejected malformed AI apply payload:', parsedMsg.error.flatten());
+      if (maybeId) {
+        await pool.query(
+          `UPDATE ai_jobs SET status = 'failed', progress = 100, error = $1, updated_at = NOW() WHERE id = $2`,
+          ['Malformed AI operation payload', maybeId],
+        );
+        if (maybeBoardId) {
+          await this.publishEvent({
+            boardId: maybeBoardId,
+            jobId: maybeId,
+            type: 'diagram',
+            status: 'failed',
+            progress: 100,
+            error: 'Malformed AI operation payload',
+          });
+        }
+      }
+      return;
+    }
+
+    const msg: AiApplyMessage = parsedMsg.data;
+
     try {
+      // Validate every created object has valid board object type and finite coordinates before mutating Y.Doc
+      for (const op of msg.operations) {
+        if (op.op === 'create') {
+          const typeCheck = BoardObjectTypeSchema.safeParse(op.object.type);
+          if (
+            !typeCheck.success ||
+            typeof op.object.x !== 'number' ||
+            !Number.isFinite(op.object.x) ||
+            typeof op.object.y !== 'number' ||
+            !Number.isFinite(op.object.y)
+          ) {
+            throw new Error(`Malformed AI create object for id ${op.id}`);
+          }
+        }
+      }
+
       const undoOps = await docManager.applyAiOperations(
         msg.boardId,
         msg.operations,
@@ -102,6 +158,7 @@ class AiServerBridge {
 
       const result: AiJobResult = {
         provider: msg.provider,
+        fallback_reason: msg.fallback_reason ?? null,
         summary: msg.summary,
         commentsCreated,
         clustersCount: msg.clustersCount,
@@ -124,6 +181,8 @@ class AiServerBridge {
         type: msg.type,
         status: 'completed',
         progress: 100,
+        provider: msg.provider,
+        fallback_reason: msg.fallback_reason ?? null,
         result,
         commentsAdded: commentsCreated > 0,
       };

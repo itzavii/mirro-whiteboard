@@ -93,6 +93,7 @@ export async function startAiWorker(
         await job.updateProgress(40);
 
         let provider: AiProvider = 'fallback';
+        let fallbackReason: string | null = null;
         let operations: AiObjectOperation[] = [];
         let comments: AiCommentOperation[] = [];
         let summary: AiSummaryResult | undefined;
@@ -102,6 +103,7 @@ export async function startAiWorker(
         if (type === 'cluster') {
           const out = await generateClusterOps(objects, selectedIds);
           provider = out.provider;
+          fallbackReason = out.fallbackReason;
           operations = out.operations;
           clustersCount = out.clustersCount;
         } else if (type === 'diagram') {
@@ -112,16 +114,19 @@ export async function startAiWorker(
             originY,
           );
           provider = out.provider;
+          fallbackReason = out.fallbackReason;
           operations = out.operations;
           nodesCreated = out.nodesCreated;
         } else if (type === 'summary') {
           const out = await generateSummaryOps(objects, originX, originY);
           provider = out.provider;
+          fallbackReason = out.fallbackReason;
           operations = out.operations;
           summary = out.summary;
         } else if (type === 'critique') {
           const out = await generateCritiqueComments(objects);
           provider = out.provider;
+          fallbackReason = out.fallbackReason;
           comments = out.comments;
         }
 
@@ -134,6 +139,7 @@ export async function startAiWorker(
           userId,
           type,
           provider,
+          fallback_reason: fallbackReason,
           operations,
           comments,
           summary,

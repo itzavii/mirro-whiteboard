@@ -116,21 +116,31 @@ npm run build          # TypeScript + Vite production build across all 4 workspa
 
 ---
 
-## Feature Status Checklist
+## Feature Verification Matrix
 
-| Milestone / Feature | Status | Notes |
-| :--- | :---: | :--- |
-| **M1:** Auth, Workspaces, Boards & Server-Side RBAC | ✅ | JWT auth + `owner`/`editor`/`commenter`/`viewer` middleware (`401`/`403`) & share links |
-| **M2:** Infinite 2D Canvas & 6 Object Types | ✅ | Custom DPR-scaled HTML5 `<canvas>`, viewport culling, multi-select, inline text, 8-point resize |
-| **M3:** Realtime Collaboration & Offline Merge | ✅ | `y-websocket` + `y-indexeddb`, Awareness cursors, per-user `Y.UndoManager`, status pill |
-| **M4:** Persistence, Compaction & Version History | ✅ | `BYTEA` snapshots + deltas, auto-compaction (`N=50`), live diff-restore, 2,000 objects < 250 ms |
-| **M5:** Comments, @Mentions & Notifications | ✅ | Object-anchored threads, `@name`/`@email` autocomplete & mentions, bell polling + mark read |
-| **M6:** Async AI Facilitator (Cluster, Diagram, Summary) | ✅ | BullMQ worker + SSE progress + Gemini/fallback + cross-client `/undo` & `/redo` |
-| **G1:** Export (PNG / SVG / PDF) & Templates | ✅ | Offscreen PNG, vector SVG, `jsPDF` export + Sprint Retro & User Journey templates |
-| **G2:** Production Docs & Deployment Configs | ✅ | `README.md`, `ARCHITECTURE.md`, `vercel.json`, `render.yaml`, Dockerfiles |
-| **Bonus 1:** Redis Pub/Sub Multi-Instance Scaling | ✅ | `instanceId`-tagged sync & awareness channels with loop prevention |
-| **Bonus 2:** AI System Design Critique Comments | ✅ | Automated architecture critique writing real object-anchored `comments` threads |
-| **Bonus 3:** Voice-to-Sticky Notes | ✅ | Web Speech API dictation creating live, undoable sticky notes on canvas |
+| Milestone / Feature | Documented | Implemented | Tested Locally | Verified Live |
+| :--- | :---: | :---: | :--- | :--- |
+| **M1:** Auth, Workspaces, Boards, Share Links & Server RBAC (`401`/`403`) | Yes | Yes | Automated (`test-sprint1.ts`) | Pending live deploy |
+| **M2:** Infinite 2D Canvas, 6 Object Types, Multi-Select, Viewport Culling | Yes | Yes | Typechecked & bundled (`npm run build`); interactive browser test pending | Pending live deploy |
+| **M3:** Realtime Yjs WS Sync, Awareness Cursors, `y-indexeddb` Offline Merge | Yes | Yes | Automated 6-WS + REST + offline merge (`test-sprint2.ts`) | Pending live deploy |
+| **M4:** `BYTEA` Compaction, Live Diff Version Restore, 2,000-Object Cold Load | Yes | Yes | Automated (`test-sprint3.ts`, <2s cold load) | Pending live deploy |
+| **M5:** Comments, `@mention` Autocomplete, Notifications & Viewer `403` | Yes | Yes | Automated (`test-sprint3.ts`); UI built (`npm run build`) | Pending live deploy |
+| **M6:** Async BullMQ AI (`cluster`, `diagram`, `summary`), Provider Transparency & Conflict-Safe Undo | Yes | Yes | Automated (`test-sprint4.ts`, `provider=fallback` locally) | Pending live deploy |
+| **G1:** PNG / SVG / PDF Export & Retro / User Journey Templates | Yes | Yes | Built (`tsc --noEmit && vite build`); browser download check pending | Pending live deploy |
+| **G2:** `README.md`, `ARCHITECTURE.md`, `vercel.json`, `render.yaml`, Dockerfiles | Yes | Yes | Security & git hygiene audit passed | Pending live deploy |
+| **Bonus 1:** Redis Pub/Sub Multi-Instance Scaling (`instanceId` loop guard) | Yes | Yes | Automated cross-instance Redis relay (`test-sprint2.ts`) | Pending live deploy |
+| **Bonus 2:** AI System Critique Comments (`comments` table + live refresh) | Yes | Yes | Automated (`test-sprint4.ts`) | Pending live deploy |
+| **Bonus 3:** Voice-to-Sticky Notes (Web Speech API) | Yes | Yes | Typechecked & bundled (`npm run build`); requires mic browser | Pending live deploy |
+
+---
+
+## 2,000-Object Cold Load Benchmark Methodology
+
+Measured in `apps/server/src/scripts/test-sprint3.ts`:
+- **Environment:** Local Windows host running Node.js v24.16.0 with Docker Desktop containers for `postgres:16-alpine` (localhost:5432) and `redis:7-alpine` (localhost:6379).
+- **Seed & Compaction:** Inserts 2,000 objects evenly across all 6 types (`sticky`, `rect`, `ellipse`, `text`, `connector`, `frame`) into a `Y.Doc` and compacts into a single `board_snapshots` `BYTEA` row (`saveSnapshot(boardId, '2k benchmark', true)`).
+- **Cold State Guarantee:** Calls `await docManager.evictDoc(boardId)` and asserts `docManager.isLoaded(boardId) === false` before starting the timer.
+- **Measured Metric:** Wall-clock `performance.now()` around `GET /api/boards/:board_id/objects` (PostgreSQL `SELECT`, Yjs `Y.applyUpdate` hydration, `Y.Map.toJSON()` serialization, and HTTP JSON response). Always assert `objects.length === 2000` and `loadTimeMs < 2000` (local runs measure ~174–340 ms).
 
 ---
 

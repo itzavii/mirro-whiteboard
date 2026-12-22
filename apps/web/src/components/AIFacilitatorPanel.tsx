@@ -41,6 +41,7 @@ export const AIFacilitatorPanel: React.FC<AIFacilitatorPanelProps> = ({
   const [diagramPrompt, setDiagramPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [undoNotice, setUndoNotice] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -135,8 +136,14 @@ export const AIFacilitatorPanel: React.FC<AIFacilitatorPanelProps> = ({
   };
 
   const handleUndo = async (jobId: string) => {
+    setUndoNotice(null);
     try {
-      await api.undoAiJob(boardId, jobId, token);
+      const res = await api.undoAiJob(boardId, jobId, token);
+      if (res.conflicts.length > 0) {
+        setUndoNotice(
+          `Reverted ${res.revertedIds.length} item(s); preserved ${res.conflicts.length} item(s) edited by collaborators.`,
+        );
+      }
       await loadJobs();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Undo failed');
@@ -182,6 +189,12 @@ export const AIFacilitatorPanel: React.FC<AIFacilitatorPanelProps> = ({
         {error && (
           <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
             {error}
+          </div>
+        )}
+
+        {undoNotice && (
+          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            {undoNotice}
           </div>
         )}
 
@@ -331,6 +344,12 @@ export const AIFacilitatorPanel: React.FC<AIFacilitatorPanelProps> = ({
                   <div className="flex items-center gap-1.5">
                     {job.result?.provider && (
                       <span
+                        title={
+                          job.result.provider === 'fallback' &&
+                          job.result.fallback_reason
+                            ? `Fallback reason: ${job.result.fallback_reason}`
+                            : undefined
+                        }
                         className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                           job.result.provider === 'gemini'
                             ? 'bg-indigo-100 text-indigo-700'
@@ -364,6 +383,16 @@ export const AIFacilitatorPanel: React.FC<AIFacilitatorPanelProps> = ({
                     />
                   </div>
                 )}
+
+                {job.result?.provider === 'fallback' &&
+                  job.result.fallback_reason && (
+                    <div className="text-[11px] text-slate-500">
+                      Fallback reason:{' '}
+                      <span className="font-mono">
+                        {job.result.fallback_reason}
+                      </span>
+                    </div>
+                  )}
 
                 {job.error && (
                   <div className="text-[11px] text-rose-600">{job.error}</div>

@@ -73,23 +73,25 @@ Mirro uses **10 PostgreSQL tables**:
 ### `BYTEA` CRDT Storage (`board_snapshots` + `board_updates`)
 - Every Yjs mutation emits a compact `Uint8Array` binary delta stored in `board_updates.update_blob` (`BYTEA`).
 - Every `COMPACT_THRESHOLD` (`50`) updates, `BoardDocManager` atomically inserts a compacted full-state `BYTEA` snapshot into `board_snapshots` and deletes the folded `board_updates` rows.
-- Cold hydration reads only the latest snapshot + any subsequent deltas, allowing **2,000 objects** to hydrate from PostgreSQL and serve `GET /objects` in **~200 ms**.
+- Cold hydration reads only the latest snapshot + any subsequent deltas. In local `test-sprint3.ts` runs (Windows host + local Docker PostgreSQL 16/Redis 7, after explicit `evictDoc()`), **2,000 mixed objects** hydrate and serialize over `GET /api/boards/:board_id/objects` in **~174–340 ms** (`< 2000 ms` budget).
 
 ### AI Job Undo Metadata (`ai_jobs.result.undoOps`)
 When `AiServerBridge` applies an AI job's operations to a live `Y.Doc`, it records:
 ```json
 {
   "provider": "gemini | fallback",
+  "fallback_reason": "missing_api_key | null",
   "undone": false,
   "undoOps": {
     "createdIds": ["..."],
     "updatedBefore": { "<objectId>": { "...previousFields" } },
-    "deletedBefore": {}
+    "deletedBefore": {},
+    "afterSnapshots": { "<objectId>": { "...postAiFields" } }
   },
   "operations": [ ... ]
 }
 ```
-This enables any authorized `owner` or `editor` to undo or redo any AI action across all connected clients.
+On `POST /api/boards/:board_id/ai/jobs/:job_id/undo`, `BoardDocManager.undoAiOperations()` compares each live `Y.Doc` object against `afterSnapshots` so unaffected objects roll back cleanly while any object modified or deleted by another collaborator after the AI job ran is preserved and reported in `conflicts`. Repeated `/undo` calls return `alreadyUndone: true` idempotently.
 
 ---
 
@@ -114,4 +116,4 @@ This enables any authorized `owner` or `editor` to undo or redo any AI action ac
 
 ### 4. Why Yjs Wire Updates Drop `origin` and How Server-Side `undoOps` Makes AI Edits Undoable for Everyone
 - Yjs's binary sync protocol (`y-protocols/sync`) transmits CRDT state deltas, **not** local JavaScript transaction `origin` tags. Remote browsers receive updates with their `WebsocketProvider` instance as origin, so browser-local `Y.UndoManager` instances cannot undo server-applied AI edits.
-- **Solution:** `AiServerBridge` applies AI mutations via `docManager.applyAiOperations()` inside `doc.transact(..., 'ai-facilitator')`, capturing exact `createdIds` and `updatedBefore` snapshots in `ai_jobs.result.undoOps`. Calling `POST /api/boards/:board_id/ai/jobs/:job_id/undo` executes `docManager.undoAiOperations()` in a single `doc.transact(..., 'ai-facilitator-undo')` transaction, which deletes created objects, restores prior coordinates/fields, persists to `board_updates`, and syncs the revert live to every connected browser and Redis instance.
+- **Solution:** `AiServerBridge` validates AI payloads with `AiApplyMessageSchema` and applies mutations via `docManager.applyAiOperations()` inside `doc.transact(..., 'ai-facilitator')`, capturing `createdIds`, `updatedBefore`, and `afterSnapshots` in `ai_jobs.result.undoOps`. Calling `POST /api/boards/:board_id/ai/jobs/:job_id/undo` runs conflict detection against `afterSnapshots` and reverts unaffected objects in a single `doc.transact(..., 'ai-facilitator-undo')` transaction—preserving any newer human edits, returning `{ undone, revertedIds, conflicts, alreadyUndone }`, and syncing the rollback live to every connected browser and Redis instance.
