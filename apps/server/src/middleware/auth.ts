@@ -53,6 +53,41 @@ export async function authenticate(
   }
 }
 
+export async function authenticateSse(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const header = req.headers.authorization;
+  const queryToken =
+    typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const token =
+    header && header.startsWith('Bearer ')
+      ? header.slice('Bearer '.length).trim()
+      : queryToken;
+
+  if (!token) {
+    res.status(401).json({ error: 'Unauthorized: missing token' });
+    return;
+  }
+
+  try {
+    const claims = verifyAuthToken(token);
+    const result = await pool.query<AuthenticatedUser>(
+      'SELECT id, email, name FROM users WHERE id = $1',
+      [claims.sub],
+    );
+    if (result.rowCount === 0) {
+      res.status(401).json({ error: 'Unauthorized: user not found' });
+      return;
+    }
+    req.user = result.rows[0];
+    next();
+  } catch {
+    res.status(401).json({ error: 'Unauthorized: invalid or expired token' });
+  }
+}
+
 export function requireBoardRole(allowedRoles: BoardRole[]) {
   return async (
     req: Request,

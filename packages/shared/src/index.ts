@@ -204,3 +204,114 @@ export interface EvalSessionResponse {
 export interface BoardObjectsResponse {
   objects: BoardObject[];
 }
+
+// --- AI Facilitator Queue, Jobs & Operations ---
+export const AI_QUEUE_NAME = 'mirro-ai-jobs';
+export const AI_APPLY_CHANNEL = 'mirro:ai:apply';
+export const AI_EVENTS_CHANNEL = 'mirro:ai:events';
+export const AI_SYSTEM_USER_EMAIL = 'ai-facilitator@mirro.local';
+export const AI_SYSTEM_USER_NAME = 'Mirro AI Facilitator';
+
+export const AI_JOB_TYPES = ['cluster', 'diagram', 'summary', 'critique'] as const;
+export const AiJobTypeSchema = z.enum(AI_JOB_TYPES);
+export type AiJobType = z.infer<typeof AiJobTypeSchema>;
+
+export const AI_JOB_STATUSES = ['queued', 'running', 'completed', 'failed'] as const;
+export const AiJobStatusSchema = z.enum(AI_JOB_STATUSES);
+export type AiJobStatus = z.infer<typeof AiJobStatusSchema>;
+
+export const AI_PROVIDERS = ['gemini', 'fallback'] as const;
+export const AiProviderSchema = z.enum(AI_PROVIDERS);
+export type AiProvider = z.infer<typeof AiProviderSchema>;
+
+export const CreateAiJobSchema = z.object({
+  type: AiJobTypeSchema,
+  prompt: z.string().trim().max(2000).optional(),
+  selectedIds: z.array(z.string().min(1)).optional(),
+  originX: z.number().finite().optional(),
+  originY: z.number().finite().optional(),
+});
+export type CreateAiJobInput = z.infer<typeof CreateAiJobSchema>;
+
+export type AiObjectOperation =
+  | {
+      op: 'create';
+      id: string;
+      object: Record<string, unknown>;
+    }
+  | {
+      op: 'update';
+      id: string;
+      fields: Record<string, unknown>;
+    }
+  | {
+      op: 'delete';
+      id: string;
+    };
+
+export interface AiCommentOperation {
+  object_id: string | null;
+  body: string;
+}
+
+export interface AiSummaryResult {
+  title: string;
+  keyThemes: string[];
+  decisions: string[];
+  actionItems: string[];
+}
+
+export interface AiUndoOps {
+  createdIds: string[];
+  updatedBefore: Record<string, Record<string, unknown>>;
+  deletedBefore: Record<string, Record<string, unknown>>;
+}
+
+export interface AiJobResult {
+  provider: AiProvider;
+  summary?: AiSummaryResult;
+  commentsCreated?: number;
+  clustersCount?: number;
+  nodesCreated?: number;
+  undoOps?: AiUndoOps;
+  operations?: AiObjectOperation[];
+  undone?: boolean;
+}
+
+export interface AiApplyMessage {
+  jobId: string;
+  boardId: string;
+  userId: string;
+  type: AiJobType;
+  provider: AiProvider;
+  operations: AiObjectOperation[];
+  comments: AiCommentOperation[];
+  summary?: AiSummaryResult;
+  clustersCount?: number;
+  nodesCreated?: number;
+}
+
+export interface AiProgressEvent {
+  boardId: string;
+  jobId: string;
+  type: AiJobType;
+  status: AiJobStatus;
+  progress: number;
+  result?: AiJobResult;
+  error?: string | null;
+  commentsAdded?: boolean;
+}
+
+export interface AiJobRecord {
+  id: string;
+  board_id: string;
+  user_id: string;
+  type: AiJobType;
+  status: AiJobStatus;
+  progress: number;
+  payload: Record<string, unknown>;
+  result: AiJobResult | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}

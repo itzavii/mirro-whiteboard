@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import * as Y from 'yjs';
 import {
+  AiObjectOperation,
+  AiUndoOps,
   BoardObject,
   BoardVersionSummary,
   CreateBoardObjectInput,
@@ -13,6 +15,8 @@ import { pool } from '../db/pool';
 export const HYDRATION_ORIGIN = 'hydration';
 export const REDIS_SYNC_ORIGIN = 'redis-sync';
 export const VERSION_RESTORE_ORIGIN = 'version-restore';
+export const AI_FACILITATOR_ORIGIN = 'ai-facilitator';
+export const AI_FACILITATOR_UNDO_ORIGIN = 'ai-facilitator-undo';
 
 export interface BoardUpdateEvent {
   boardId: string;
@@ -446,6 +450,106 @@ export class BoardDocManager extends EventEmitter {
       label: targetRow.label,
       objectsCount,
     };
+  }
+
+  async applyAiOperations(
+    boardId: string,
+    operations: AiObjectOperation[],
+  ): Promise<AiUndoOps> {
+    const doc = await this.getOrLoadDoc(boardId);
+    const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
+
+    const undoOps: AiUndoOps = {
+      createdIds: [],
+      updatedBefore: {},
+      deletedBefore: {},
+    };
+
+    if (operations.length === 0) {
+      return undoOps;
+    }
+
+    doc.transact(() => {
+      const now = new Date().toISOString();
+      for (const op of operations) {
+        if (op.op === 'create') {
+          const objMap = new Y.Map<unknown>();
+          objectsMap.set(op.id, objMap);
+          objMap.set('id', op.id);
+          for (const [k, v] of Object.entries(op.object)) {
+            if (k === 'id' || v === undefined) continue;
+            objMap.set(k, v);
+          }
+          if (op.object.createdAt === undefined) objMap.set('createdAt', now);
+          if (op.object.updatedAt === undefined) objMap.set('updatedAt', now);
+          undoOps.createdIds.push(op.id);
+        } else if (op.op === 'update') {
+          const existing = objectsMap.get(op.id);
+          if (!existing) continue;
+          if (!(op.id in undoOps.updatedBefore)) {
+            undoOps.updatedBefore[op.id] = existing.toJSON() as Record<
+              string,
+              unknown
+            >;
+          }
+          for (const [k, v] of Object.entries(op.fields)) {
+            if (k === 'id' || v === undefined) continue;
+            existing.set(k, v);
+          }
+          existing.set('updatedAt', now);
+        } else if (op.op === 'delete') {
+          const existing = objectsMap.get(op.id);
+          if (!existing) continue;
+          undoOps.deletedBefore[op.id] = existing.toJSON() as Record<
+            string,
+            unknown
+          >;
+          objectsMap.delete(op.id);
+        }
+      }
+    }, AI_FACILITATOR_ORIGIN);
+
+    await this.waitForWrites(boardId);
+    return undoOps;
+  }
+
+  async undoAiOperations(boardId: string, undoOps: AiUndoOps): Promise<void> {
+    const doc = await this.getOrLoadDoc(boardId);
+    const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
+
+    doc.transact(() => {
+      for (const createdId of undoOps.createdIds) {
+        objectsMap.delete(createdId);
+      }
+
+      for (const [id, beforeObj] of Object.entries(undoOps.updatedBefore)) {
+        let objMap = objectsMap.get(id);
+        if (!objMap) {
+          objMap = new Y.Map<unknown>();
+          objectsMap.set(id, objMap);
+        }
+        for (const key of Array.from(objMap.keys())) {
+          if (!(key in beforeObj)) {
+            objMap.delete(key);
+          }
+        }
+        for (const [k, v] of Object.entries(beforeObj)) {
+          if (!valuesEqual(objMap.get(k), v)) {
+            objMap.set(k, v);
+          }
+        }
+      }
+
+      for (const [id, deletedObj] of Object.entries(undoOps.deletedBefore)) {
+        const restored = new Y.Map<unknown>();
+        for (const [k, v] of Object.entries(deletedObj)) {
+          restored.set(k, v);
+        }
+        objectsMap.set(id, restored);
+      }
+    }, AI_FACILITATOR_UNDO_ORIGIN);
+
+    await this.waitForWrites(boardId);
   }
 }
 

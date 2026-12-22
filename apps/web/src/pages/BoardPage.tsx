@@ -15,6 +15,7 @@ import {
   Redo2,
   RotateCcw,
   Share2,
+  Sparkles,
   Square,
   StickyNote,
   Type,
@@ -26,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiJobType,
   BoardComment,
   BoardMemberSummary,
   BoardObject,
@@ -49,9 +51,11 @@ import {
   pickUserColor,
   ToolType,
 } from '../canvas/types';
+import { AIFacilitatorPanel } from '../components/AIFacilitatorPanel';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { NotificationBell } from '../components/NotificationBell';
 import { VersionHistoryDrawer } from '../components/VersionHistoryDrawer';
+import { VoiceToStickyButton } from '../components/VoiceToStickyButton';
 import {
   api,
   BoardSummary,
@@ -100,16 +104,19 @@ export const BoardPage: React.FC<BoardPageProps> = ({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Sprint 3 sidebars, menus & data
-  const [rightPanel, setRightPanel] = useState<'none' | 'comments' | 'history'>('none');
+  // Sprint 3 & 4 sidebars, menus & data
+  const [rightPanel, setRightPanel] = useState<'none' | 'comments' | 'history' | 'ai'>('none');
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
-  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [comments, setComments] = useState<BoardComment[]>([]);
   const [members, setMembers] = useState<BoardMemberSummary[]>([]);
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
+  const [aiToast, setAiToast] = useState<{ jobId: string; type: AiJobType } | null>(null);
 
   const undoManagerRef = useRef<Y.UndoManager | null>(null);
+  const lastUndoableAiJobIdRef = useRef<string | null>(null);
+  const lastActionSourceRef = useRef<'local' | 'ai'>('local');
 
   const doc = useMemo(() => new Y.Doc(), [boardId]);
 
@@ -223,6 +230,7 @@ export const BoardPage: React.FC<BoardPageProps> = ({
     const syncUndoFlags = () => {
       setCanUndo(um.canUndo());
       setCanRedo(um.canRedo());
+      lastActionSourceRef.current = 'local';
     };
     um.on('stack-item-added', syncUndoFlags);
     um.on('stack-item-popped', syncUndoFlags);
@@ -255,7 +263,19 @@ export const BoardPage: React.FC<BoardPageProps> = ({
 
       if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
-        um.undo();
+        if (
+          lastActionSourceRef.current === 'ai' &&
+          lastUndoableAiJobIdRef.current &&
+          token
+        ) {
+          const jobId = lastUndoableAiJobIdRef.current;
+          lastUndoableAiJobIdRef.current = null;
+          lastActionSourceRef.current = 'local';
+          setAiToast(null);
+          void api.undoAiJob(boardId, jobId, token);
+        } else {
+          um.undo();
+        }
       } else if (
         e.key.toLowerCase() === 'y' ||
         (e.key.toLowerCase() === 'z' && e.shiftKey)
@@ -315,6 +335,40 @@ export const BoardPage: React.FC<BoardPageProps> = ({
     );
     insertBoardTemplate(doc, templateId, center);
     setShowTemplatesMenu(false);
+  };
+
+  const handleVoiceSticky = (text: string) => {
+    if (!canEdit) return;
+    const center = screenToWorld(
+      window.innerWidth / 2,
+      window.innerHeight / 2,
+      camera,
+    );
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
+    doc.transact(() => {
+      const yObj = new Y.Map<unknown>();
+      yObj.set('id', id);
+      yObj.set('type', 'sticky');
+      yObj.set('x', Math.round(center.x - 100));
+      yObj.set('y', Math.round(center.y - 80));
+      yObj.set('w', 200);
+      yObj.set('h', 160);
+      yObj.set('text', text);
+      yObj.set('color', '#FEF08A');
+      yObj.set('createdAt', now);
+      yObj.set('updatedAt', now);
+      objectsMap.set(id, yObj);
+    }, 'local-user');
+  };
+
+  const handleAiUndoToast = async () => {
+    if (!aiToast || !token) return;
+    const jobId = aiToast.jobId;
+    setAiToast(null);
+    lastUndoableAiJobIdRef.current = null;
+    await api.undoAiJob(boardId, jobId, token);
   };
 
   const handleGenerateShare = async () => {
@@ -553,6 +607,26 @@ export const BoardPage: React.FC<BoardPageProps> = ({
             )}
           </div>
 
+          <VoiceToStickyButton
+            disabled={!canEdit}
+            onCreateSticky={handleVoiceSticky}
+          />
+
+          <button
+            type="button"
+            onClick={() =>
+              setRightPanel((p) => (p === 'ai' ? 'none' : 'ai'))
+            }
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+              rightPanel === 'ai'
+                ? 'bg-indigo-600 border-indigo-600 text-white'
+                : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            AI Facilitator
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -605,8 +679,28 @@ export const BoardPage: React.FC<BoardPageProps> = ({
             camera={camera}
             onCameraChange={setCamera}
             unresolvedCommentCounts={unresolvedCommentCounts}
-            onSelectionChange={setSelectedObjectId}
+            onSelectionChange={setSelectedIds}
           />
+
+          {aiToast && canEdit && (
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2 rounded-full shadow-xl flex items-center gap-3 text-xs z-30">
+              <span>AI edit applied ({aiToast.type})</span>
+              <button
+                type="button"
+                onClick={() => void handleAiUndoToast()}
+                className="font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiToast(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
         {/* Left Tool Dock */}
         <aside className="absolute left-4 top-1/2 -translate-y-1/2 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-lg p-1.5 flex flex-col gap-1 z-20">
@@ -675,7 +769,7 @@ export const BoardPage: React.FC<BoardPageProps> = ({
             role={role}
             comments={comments}
             members={members}
-            selectedObjectId={selectedObjectId}
+            selectedObjectId={selectedIds[0] ?? null}
             onCommentsChanged={() => void refreshCommentsAndMembers()}
             onCommentCreated={() => setNotifRefreshSignal((n) => n + 1)}
             onClose={() => setRightPanel('none')}
@@ -687,6 +781,27 @@ export const BoardPage: React.FC<BoardPageProps> = ({
             boardId={boardId}
             token={token}
             canEdit={canEdit}
+            onClose={() => setRightPanel('none')}
+          />
+        )}
+
+        {rightPanel === 'ai' && token && (
+          <AIFacilitatorPanel
+            boardId={boardId}
+            token={token}
+            canEdit={canEdit}
+            selectedIds={selectedIds}
+            viewportCenter={screenToWorld(
+              window.innerWidth / 2,
+              window.innerHeight / 2,
+              camera,
+            )}
+            onCommentsAdded={() => void refreshCommentsAndMembers()}
+            onUndoableJobCompleted={(jobId, type) => {
+              lastUndoableAiJobIdRef.current = jobId;
+              lastActionSourceRef.current = 'ai';
+              setAiToast({ jobId, type });
+            }}
             onClose={() => setRightPanel('none')}
           />
         )}

@@ -259,7 +259,8 @@ export interface RenderParams {
   camera: Camera;
   objects: BoardObject[];
   objectsById: Map<string, BoardObject>;
-  selectedId: string | null;
+  selectedIds: string[];
+  marqueeRect?: { x: number; y: number; w: number; h: number } | null;
   remoteAwareness: AwarenessState[];
   unresolvedCommentCounts?: Map<string, number>;
 }
@@ -272,7 +273,8 @@ export function renderCanvas({
   camera,
   objects,
   objectsById,
-  selectedId,
+  selectedIds,
+  marqueeRect,
   remoteAwareness,
   unresolvedCommentCounts,
 }: RenderParams): void {
@@ -338,32 +340,49 @@ export function renderCanvas({
     }
   }
 
-  // Render selection box + 8 resize handles in screen space for crisp 1px lines
-  if (selectedId) {
-    const selected = objectsById.get(selectedId);
-    if (selected) {
-      const b = getObjectBounds(selected, objectsById);
-      const tl = worldToScreen(b.x, b.y, camera);
-      const br = worldToScreen(b.x + b.w, b.y + b.h, camera);
+  // Render selection boxes (+ 8 resize handles on single selection)
+  for (const selId of selectedIds) {
+    const selected = objectsById.get(selId);
+    if (!selected) continue;
+    const b = getObjectBounds(selected, objectsById);
+    const tl = worldToScreen(b.x, b.y, camera);
+    const br = worldToScreen(b.x + b.w, b.y + b.h, camera);
 
-      ctx.save();
-      ctx.strokeStyle = '#4F46E5';
-      ctx.lineWidth = 1.75;
-      ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.save();
+    ctx.strokeStyle = '#4F46E5';
+    ctx.lineWidth = selectedIds.length > 1 ? 1.5 : 1.75;
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 
-      if (selected.type !== 'connector') {
-        const handles = getResizeHandles(b);
-        for (const pt of Object.values(handles)) {
-          const spt = worldToScreen(pt.x, pt.y, camera);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.strokeStyle = '#4F46E5';
-          ctx.lineWidth = 1.5;
-          ctx.fillRect(spt.x - 4.5, spt.y - 4.5, 9, 9);
-          ctx.strokeRect(spt.x - 4.5, spt.y - 4.5, 9, 9);
-        }
+    if (selectedIds.length === 1 && selected.type !== 'connector') {
+      const handles = getResizeHandles(b);
+      for (const pt of Object.values(handles)) {
+        const spt = worldToScreen(pt.x, pt.y, camera);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#4F46E5';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(spt.x - 4.5, spt.y - 4.5, 9, 9);
+        ctx.strokeRect(spt.x - 4.5, spt.y - 4.5, 9, 9);
       }
-      ctx.restore();
     }
+    ctx.restore();
+  }
+
+  // Render drag-marquee selection rectangle
+  if (marqueeRect) {
+    const tl = worldToScreen(marqueeRect.x, marqueeRect.y, camera);
+    const br = worldToScreen(
+      marqueeRect.x + marqueeRect.w,
+      marqueeRect.y + marqueeRect.h,
+      camera,
+    );
+    ctx.save();
+    ctx.fillStyle = 'rgba(79, 70, 229, 0.1)';
+    ctx.strokeStyle = '#4F46E5';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 3]);
+    ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.restore();
   }
 
   // Render remote Awareness cursors in screen space

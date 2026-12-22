@@ -1,8 +1,10 @@
 import type {
+  AiJobRecord,
   BoardComment,
   BoardMemberSummary,
   BoardRole,
   BoardVersionSummary,
+  CreateAiJobInput,
   EvalSessionResponse,
   ShareableRole,
   UserNotification,
@@ -252,5 +254,50 @@ export const api = {
       { method: 'PATCH' },
       tokenOverride,
     );
+  },
+  createAiJob(
+    boardId: string,
+    payload: CreateAiJobInput,
+    tokenOverride?: string,
+  ) {
+    return apiFetch<{ job_id: string; status: 'queued' }>(
+      `/api/boards/${boardId}/ai/jobs`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      tokenOverride,
+    );
+  },
+  listAiJobs(boardId: string, tokenOverride?: string) {
+    return apiFetch<{ jobs: AiJobRecord[] }>(
+      `/api/boards/${boardId}/ai/jobs`,
+      {},
+      tokenOverride,
+    );
+  },
+  getAiJob(boardId: string, jobId: string, tokenOverride?: string) {
+    return apiFetch<{ job: AiJobRecord }>(
+      `/api/boards/${boardId}/ai/jobs/${jobId}`,
+      {},
+      tokenOverride,
+    );
+  },
+  undoAiJob(boardId: string, jobId: string, tokenOverride?: string) {
+    return apiFetch<{ job_id: string; undone: boolean }>(
+      `/api/boards/${boardId}/ai/jobs/${jobId}/undo`,
+      { method: 'POST' },
+      tokenOverride,
+    );
+  },
+  redoAiJob(boardId: string, jobId: string, tokenOverride?: string) {
+    return apiFetch<{ job_id: string; undone: boolean }>(
+      `/api/boards/${boardId}/ai/jobs/${jobId}/redo`,
+      { method: 'POST' },
+      tokenOverride,
+    );
+  },
+  getAiStreamUrl(boardId: string, token: string) {
+    return `${API_BASE}/api/boards/${boardId}/ai/stream?token=${encodeURIComponent(token)}`;
   },
 };

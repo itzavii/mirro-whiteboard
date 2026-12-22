@@ -10,11 +10,13 @@
     "migrate": "tsx src/db/migrate.ts",
     "test:sprint1": "tsx src/scripts/test-sprint1.ts",
     "test:sprint2": "tsx src/scripts/test-sprint2.ts",
-    "test:sprint3": "tsx src/scripts/test-sprint3.ts"
+    "test:sprint3": "tsx src/scripts/test-sprint3.ts",
+    "test:sprint4": "tsx src/scripts/test-sprint4.ts"
   },
   "dependencies": {
     "@mirro/shared": "*",
     "bcryptjs": "^2.4.3",
+    "bullmq": "^5.34.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.1",

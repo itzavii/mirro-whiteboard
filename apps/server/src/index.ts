@@ -1,4 +1,5 @@
 import http from 'http';
+import { aiBridge } from './ai/aiBridge';
 import { config } from './config';
 import { createApp } from './app';
 import { runMigrations } from './db/migrate';
@@ -6,6 +7,7 @@ import { setupRealtimeServer } from './realtime/wsServer';
 
 async function main() {
   await runMigrations();
+  await aiBridge.start(config.redisUrl);
   const app = createApp();
   const server = http.createServer(app);
   const realtime = await setupRealtimeServer(server, config.redisUrl);
@@ -17,6 +19,7 @@ async function main() {
   });
 
   const shutdown = async () => {
+    await aiBridge.close();
     await realtime.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     process.exit(0);

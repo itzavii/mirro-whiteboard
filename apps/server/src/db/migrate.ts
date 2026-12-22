@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { AI_SYSTEM_USER_EMAIL, AI_SYSTEM_USER_NAME } from '@mirro/shared';
 import { pool } from './pool';
 
 function resolveSchemaPath(): string {
@@ -20,6 +21,12 @@ export async function runMigrations(): Promise<void> {
   try {
     await client.query('BEGIN');
     await client.query(sql);
+    await client.query(
+      `INSERT INTO users (email, name, password_hash)
+       VALUES ($1, $2, 'system-account-locked')
+       ON CONFLICT (email) DO NOTHING`,
+      [AI_SYSTEM_USER_EMAIL, AI_SYSTEM_USER_NAME],
+    );
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');

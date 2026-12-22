@@ -6,6 +6,7 @@ import {
   getObjectBounds,
   hitTestObject,
   hitTestResizeHandle,
+  rectsIntersect,
   screenToWorld,
   worldToScreen,
 } from './geometry';
@@ -29,13 +30,25 @@ interface WhiteboardCanvasProps {
   camera: Camera;
   onCameraChange: (camera: Camera) => void;
   unresolvedCommentCounts?: Map<string, number>;
-  onSelectionChange?: (selectedId: string | null) => void;
+  onSelectionChange?: (selectedIds: string[]) => void;
 }
 
 type DragState =
   | { kind: 'none' }
   | { kind: 'pan'; startScreenX: number; startScreenY: number; startPanX: number; startPanY: number }
-  | { kind: 'move'; objectId: string; offsetX: number; offsetY: number }
+  | {
+      kind: 'move';
+      startWorldX: number;
+      startWorldY: number;
+      initialPositions: Array<{ id: string; x: number; y: number }>;
+    }
+  | {
+      kind: 'marquee';
+      startWorldX: number;
+      startWorldY: number;
+      currWorldX: number;
+      currWorldY: number;
+    }
   | {
       kind: 'resize';
       objectId: string;
@@ -69,7 +82,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [spacePressed, setSpacePressed] = useState(false);
@@ -78,10 +91,11 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const objectsByIdRef = useRef<Map<string, BoardObject>>(new Map());
   const awarenessRef = useRef<AwarenessState[]>([]);
   const dragRef = useRef<DragState>({ kind: 'none' });
+  const marqueeRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
-  const selectedIdRef = useRef(selectedId);
-  selectedIdRef.current = selectedId;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const commentCountsRef = useRef(unresolvedCommentCounts);
   commentCountsRef.current = unresolvedCommentCounts;
 
@@ -116,7 +130,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         camera: cameraRef.current,
         objects: objectsRef.current,
         objectsById: objectsByIdRef.current,
-        selectedId: selectedIdRef.current,
+        selectedIds: selectedIdsRef.current,
+        marqueeRect: marqueeRectRef.current,
         remoteAwareness: awarenessRef.current,
         unresolvedCommentCounts: commentCountsRef.current,
       });
@@ -136,8 +151,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     });
     objectsRef.current = nextList;
     objectsByIdRef.current = nextMap;
-    if (selectedIdRef.current && !nextMap.has(selectedIdRef.current)) {
-      setSelectedId(null);
+    if (selectedIdsRef.current.some((id) => !nextMap.has(id))) {
+      setSelectedIds((prev) => prev.filter((id) => nextMap.has(id)));
     }
     scheduleDraw();
   }, [doc, scheduleDraw]);
@@ -174,12 +189,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   }, [awareness, scheduleDraw]);
 
   useEffect(() => {
-    onSelectionChange?.(selectedId);
-  }, [selectedId, onSelectionChange]);
+    onSelectionChange?.(selectedIds);
+  }, [selectedIds, onSelectionChange]);
 
   useEffect(() => {
     scheduleDraw();
-  }, [camera, selectedId, unresolvedCommentCounts, scheduleDraw]);
+  }, [camera, selectedIds, unresolvedCommentCounts, scheduleDraw]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -231,14 +246,20 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         return;
       }
 
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIdRef.current && canEdit) {
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedIdsRef.current.length > 0 &&
+        canEdit
+      ) {
         e.preventDefault();
-        const id = selectedIdRef.current;
+        const ids = [...selectedIdsRef.current];
         const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
         doc.transact(() => {
-          objectsMap.delete(id);
+          for (const id of ids) {
+            objectsMap.delete(id);
+          }
         }, LOCAL_ORIGIN);
-        setSelectedId(null);
+        setSelectedIds([]);
         return;
       }
 
@@ -298,15 +319,15 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     if (tool === 'select') {
-      if (selectedId && canEdit) {
-        const currentSelected = objectsByIdRef.current.get(selectedId);
+      if (selectedIds.length === 1 && canEdit) {
+        const currentSelected = objectsByIdRef.current.get(selectedIds[0]);
         if (currentSelected && currentSelected.type !== 'connector') {
           const bounds = getObjectBounds(currentSelected, objectsByIdRef.current);
           const handle = hitTestResizeHandle(world.x, world.y, bounds, camera.zoom);
           if (handle) {
             dragRef.current = {
               kind: 'resize',
-              objectId: selectedId,
+              objectId: selectedIds[0],
               handle,
               startX: world.x,
               startY: world.y,
@@ -327,17 +348,48 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         objectsByIdRef.current,
         camera.zoom,
       );
-      setSelectedId(hit ? hit.id : null);
 
-      if (hit && canEdit) {
-        dragRef.current = {
-          kind: 'move',
-          objectId: hit.id,
-          offsetX: world.x - hit.x,
-          offsetY: world.y - hit.y,
-        };
+      if (hit) {
+        let nextSelection: string[];
+        if (e.shiftKey) {
+          nextSelection = selectedIds.includes(hit.id)
+            ? selectedIds.filter((id) => id !== hit.id)
+            : [...selectedIds, hit.id];
+        } else if (selectedIds.includes(hit.id)) {
+          nextSelection = selectedIds;
+        } else {
+          nextSelection = [hit.id];
+        }
+        setSelectedIds(nextSelection);
+
+        if (canEdit && nextSelection.includes(hit.id)) {
+          const initialPositions = nextSelection
+            .map((id) => objectsByIdRef.current.get(id))
+            .filter((o): o is BoardObject => Boolean(o))
+            .map((o) => ({ id: o.id, x: o.x, y: o.y }));
+
+          dragRef.current = {
+            kind: 'move',
+            startWorldX: world.x,
+            startWorldY: world.y,
+            initialPositions,
+          };
+        } else {
+          dragRef.current = { kind: 'none' };
+        }
       } else {
-        dragRef.current = { kind: 'none' };
+        if (!e.shiftKey) {
+          setSelectedIds([]);
+        }
+        dragRef.current = {
+          kind: 'marquee',
+          startWorldX: world.x,
+          startWorldY: world.y,
+          currWorldX: world.x,
+          currWorldY: world.y,
+        };
+        marqueeRectRef.current = { x: world.x, y: world.y, w: 0, h: 0 };
+        scheduleDraw();
       }
       return;
     }
@@ -378,7 +430,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       objectsMap.set(id, yObj);
     }, LOCAL_ORIGIN);
 
-    setSelectedId(id);
+    setSelectedIds([id]);
     dragRef.current = {
       kind: 'create',
       objectId: id,
@@ -411,15 +463,33 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       return;
     }
 
+    if (drag.kind === 'marquee') {
+      drag.currWorldX = world.x;
+      drag.currWorldY = world.y;
+      marqueeRectRef.current = {
+        x: Math.min(drag.startWorldX, world.x),
+        y: Math.min(drag.startWorldY, world.y),
+        w: Math.abs(world.x - drag.startWorldX),
+        h: Math.abs(world.y - drag.startWorldY),
+      };
+      scheduleDraw();
+      return;
+    }
+
     const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
 
     if (drag.kind === 'move') {
-      const yObj = objectsMap.get(drag.objectId);
-      if (!yObj) return;
+      const dx = world.x - drag.startWorldX;
+      const dy = world.y - drag.startWorldY;
+      const now = new Date().toISOString();
       doc.transact(() => {
-        yObj.set('x', world.x - drag.offsetX);
-        yObj.set('y', world.y - drag.offsetY);
-        yObj.set('updatedAt', new Date().toISOString());
+        for (const item of drag.initialPositions) {
+          const yObj = objectsMap.get(item.id);
+          if (!yObj) continue;
+          yObj.set('x', item.x + dx);
+          yObj.set('y', item.y + dy);
+          yObj.set('updatedAt', now);
+        }
       }, LOCAL_ORIGIN);
       return;
     }
@@ -486,6 +556,21 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
 
+    if (drag.kind === 'marquee') {
+      const box = marqueeRectRef.current;
+      marqueeRectRef.current = null;
+      if (box && (box.w > 4 || box.h > 4)) {
+        const insideIds = objectsRef.current
+          .filter((o) =>
+            rectsIntersect(getObjectBounds(o, objectsByIdRef.current), box),
+          )
+          .map((o) => o.id);
+        setSelectedIds(insideIds);
+      }
+      scheduleDraw();
+      return;
+    }
+
     if (drag.kind === 'create') {
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -543,7 +628,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       camera.zoom,
     );
     if (!hit || hit.type === 'connector') return;
-    setSelectedId(hit.id);
+    setSelectedIds([hit.id]);
     setEditingId(hit.id);
     setEditingText(hit.type === 'frame' ? (hit.title ?? 'Frame') : (hit.text ?? ''));
   };
@@ -565,7 +650,6 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     });
   };
 
-  const selectedObj = selectedId ? objectsByIdRef.current.get(selectedId) : undefined;
   const editingObj = editingId ? objectsByIdRef.current.get(editingId) : undefined;
   const editingScreenRect = editingObj
     ? (() => {
@@ -583,16 +667,19 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     : null;
 
   const setSelectedColor = (color: string) => {
-    if (!selectedId || !canEdit) return;
+    if (selectedIds.length === 0 || !canEdit) return;
     const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
-    const yObj = objectsMap.get(selectedId);
-    if (!yObj) return;
+    const now = new Date().toISOString();
     doc.transact(() => {
-      const type = yObj.get('type');
-      if (type === 'sticky') yObj.set('color', color);
-      else if (type === 'connector' || type === 'text') yObj.set('stroke', color);
-      else yObj.set('fill', color);
-      yObj.set('updatedAt', new Date().toISOString());
+      for (const id of selectedIds) {
+        const yObj = objectsMap.get(id);
+        if (!yObj) continue;
+        const type = yObj.get('type');
+        if (type === 'sticky') yObj.set('color', color);
+        else if (type === 'connector' || type === 'text') yObj.set('stroke', color);
+        else yObj.set('fill', color);
+        yObj.set('updatedAt', now);
+      }
     }, LOCAL_ORIGIN);
   };
 
@@ -614,9 +701,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         }`}
       />
 
-      {/* Contextual color picker for selected object */}
-      {selectedObj && canEdit && !editingId && (
+      {/* Contextual color picker for selected object(s) */}
+      {selectedIds.length > 0 && canEdit && !editingId && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur border border-slate-200 rounded-full shadow-lg px-3 py-1.5 flex items-center gap-1.5 z-20">
+          {selectedIds.length > 1 && (
+            <span className="text-[11px] font-bold text-indigo-600 pr-1">
+              {selectedIds.length} selected
+            </span>
+          )}
           {COLOR_PALETTE.map((swatch) => (
             <button
               key={swatch.value}
@@ -632,8 +724,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             type="button"
             onClick={() => {
               const objectsMap = doc.getMap<Y.Map<unknown>>('objects');
-              doc.transact(() => objectsMap.delete(selectedObj.id), LOCAL_ORIGIN);
-              setSelectedId(null);
+              doc.transact(() => {
+                for (const id of selectedIds) objectsMap.delete(id);
+              }, LOCAL_ORIGIN);
+              setSelectedIds([]);
             }}
             className="text-xs font-medium text-rose-600 hover:text-rose-700 px-2 py-0.5 rounded cursor-pointer"
           >
