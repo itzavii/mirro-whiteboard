@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Sparkles, Layers, Users, Zap } from 'lucide-react';
-import { api, ApiError, User } from '../lib/api';
+import { api, ApiError, setStoredToken, User } from '../lib/api';
 
 interface AuthPageProps {
   onAuthenticated: (token: string, user: User, redirectBoardId?: string) => void;
@@ -44,9 +44,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         // Fallback if eval hooks are disabled: register/login a demo account
         const demoEmail = `demo-${Date.now().toString(36)}@mirro.app`;
         const reg = await api.register(demoEmail, 'Demo Explorer', 'mirro-demo-123');
+        setStoredToken(reg.token);
         const ws = await api.createWorkspace('Demo Workspace');
-        // Store token temporarily for workspace/board calls
-        localStorage.setItem('mirro_jwt_token', reg.token);
         const created = await api.createBoard(ws.workspace.id, 'Mirro Sprint Board');
         onAuthenticated(reg.token, reg.user, created.board.id);
       }

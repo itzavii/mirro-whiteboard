@@ -11,12 +11,28 @@ import type {
   UserNotification,
 } from '@mirro/shared';
 
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
+function normalizeApiBase(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL as string | undefined);
 
 export function getWsBaseUrl(): string {
-  const configured = import.meta.env.VITE_WS_URL as string | undefined;
+  const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
   if (configured) {
-    return `${configured.replace(/\/$/, '')}/ws`;
+    let normalized = configured.replace(/\/+$/, '').replace(/\/ws$/i, '');
+    if (/^https?:\/\//i.test(normalized)) {
+      normalized = normalized.replace(/^http/i, 'ws');
+    } else if (!/^wss?:\/\//i.test(normalized)) {
+      normalized = `wss://${normalized}`;
+    }
+    return `${normalized}/ws`;
+  }
+  if (API_BASE) {
+    return `${API_BASE.replace(/^http/i, 'ws')}/ws`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws`;
@@ -102,6 +118,12 @@ async function apiFetch<T>(
 
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
+    if (res.status === 405 && !API_BASE && import.meta.env.PROD) {
+      throw new ApiError(
+        405,
+        'Request failed (405): VITE_API_URL is empty in this production build. Set VITE_API_URL in Vercel and redeploy.',
+      );
+    }
     throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`);
   }
   return data as T;
