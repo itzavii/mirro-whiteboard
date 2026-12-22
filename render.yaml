@@ -9,6 +9,7 @@ services:
     name: mirro-redis
     plan: free
     maxmemoryPolicy: noeviction
+    ipAllowList: []
 
   - type: web
     name: mirro-server
