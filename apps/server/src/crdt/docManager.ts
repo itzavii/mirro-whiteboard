@@ -8,12 +8,26 @@ import {
 } from '@mirro/shared';
 import { pool } from '../db/pool';
 
-const HYDRATION_ORIGIN = 'hydration';
+export const HYDRATION_ORIGIN = 'hydration';
+export const REDIS_SYNC_ORIGIN = 'redis-sync';
 
 export interface BoardUpdateEvent {
   boardId: string;
   update: Uint8Array;
-  origin: string;
+  origin: unknown;
+}
+
+function formatOriginLabel(origin: unknown): string {
+  if (typeof origin === 'string') return origin;
+  if (
+    typeof origin === 'object' &&
+    origin !== null &&
+    'userId' in origin &&
+    typeof (origin as { userId?: unknown }).userId === 'string'
+  ) {
+    return `ws:${(origin as { userId: string }).userId}`;
+  }
+  return origin != null ? String(origin) : 'unknown';
 }
 
 export class BoardDocManager extends EventEmitter {
@@ -87,41 +101,50 @@ export class BoardDocManager extends EventEmitter {
         return;
       }
 
-      const originLabel =
-        typeof origin === 'string'
-          ? origin
-          : origin != null
-            ? String(origin)
-            : 'unknown';
+      if (origin !== REDIS_SYNC_ORIGIN) {
+        const originLabel = formatOriginLabel(origin);
+        const prevQueue = this.writeQueues.get(boardId) ?? Promise.resolve();
+        const nextQueue = prevQueue
+          .then(async () => {
+            await pool.query(
+              `INSERT INTO board_updates (board_id, update_blob, origin)
+               VALUES ($1, $2, $3)`,
+              [boardId, Buffer.from(update), originLabel],
+            );
+          })
+          .catch((err) => {
+            console.error(
+              `[docManager] failed to persist update for board ${boardId}:`,
+              err,
+            );
+            throw err;
+          });
 
-      const prevQueue = this.writeQueues.get(boardId) ?? Promise.resolve();
-      const nextQueue = prevQueue
-        .then(async () => {
-          await pool.query(
-            `INSERT INTO board_updates (board_id, update_blob, origin)
-             VALUES ($1, $2, $3)`,
-            [boardId, Buffer.from(update), originLabel],
-          );
-        })
-        .catch((err) => {
-          console.error(
-            `[docManager] failed to persist update for board ${boardId}:`,
-            err,
-          );
-          throw err;
-        });
-
-      this.writeQueues.set(boardId, nextQueue);
+        this.writeQueues.set(boardId, nextQueue);
+      }
 
       const event: BoardUpdateEvent = {
         boardId,
         update,
-        origin: originLabel,
+        origin,
       };
       this.emit('board:update', event);
     });
 
     return doc;
+  }
+
+  applyRemoteUpdate(
+    boardId: string,
+    update: Uint8Array,
+    origin: string = REDIS_SYNC_ORIGIN,
+  ): boolean {
+    const doc = this.docs.get(boardId);
+    if (!doc) {
+      return false;
+    }
+    Y.applyUpdate(doc, update, origin);
+    return true;
   }
 
   async waitForWrites(boardId: string): Promise<void> {

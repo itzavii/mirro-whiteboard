@@ -8,7 +8,8 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "migrate": "tsx src/db/migrate.ts",
-    "test:sprint1": "tsx src/scripts/test-sprint1.ts"
+    "test:sprint1": "tsx src/scripts/test-sprint1.ts",
+    "test:sprint2": "tsx src/scripts/test-sprint2.ts"
   },
   "dependencies": {
     "@mirro/shared": "*",
@@ -16,8 +17,12 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.1",
+    "ioredis": "^5.4.1",
     "jsonwebtoken": "^9.0.2",
+    "lib0": "^0.2.99",
     "pg": "^8.13.1",
+    "ws": "^8.18.0",
+    "y-protocols": "^1.0.6",
     "yjs": "^13.6.20",
     "zod": "^3.23.8"
   },
@@ -28,6 +33,7 @@
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.10",
+    "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
