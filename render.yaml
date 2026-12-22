@@ -15,7 +15,7 @@ services:
     name: mirro-server
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build --workspace=packages/shared && npm run build --workspace=apps/worker && npm run build --workspace=apps/server
+    buildCommand: npm install --include=dev && npm run build --workspace=packages/shared && npm run build --workspace=apps/worker && npm run build --workspace=apps/server
     startCommand: npm run start --workspace=apps/server
     healthCheckPath: /health
     envVars:
