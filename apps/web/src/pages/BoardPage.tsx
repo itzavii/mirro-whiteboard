@@ -1,10 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
   Circle,
+  Download,
   Frame,
   Hand,
+  History,
+  LayoutTemplate,
+  MessageSquare,
   Minus,
   MousePointer2,
   Plus,
@@ -21,17 +25,33 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import type { BoardRole, ShareableRole } from '@mirro/shared';
+import type {
+  BoardComment,
+  BoardMemberSummary,
+  BoardObject,
+  BoardRole,
+  ShareableRole,
+} from '@mirro/shared';
 import * as Y from 'yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { WebsocketProvider } from 'y-websocket';
 import { WhiteboardCanvas } from '../canvas/WhiteboardCanvas';
+import {
+  exportBoardAsPdf,
+  exportBoardAsPng,
+  exportBoardAsSvg,
+} from '../canvas/exportBoard';
+import { screenToWorld } from '../canvas/geometry';
+import { insertBoardTemplate, TemplateId } from '../canvas/templates';
 import {
   AwarenessState,
   Camera,
   pickUserColor,
   ToolType,
 } from '../canvas/types';
+import { CommentsPanel } from '../components/CommentsPanel';
+import { NotificationBell } from '../components/NotificationBell';
+import { VersionHistoryDrawer } from '../components/VersionHistoryDrawer';
 import {
   api,
   BoardSummary,
@@ -79,6 +99,15 @@ export const BoardPage: React.FC<BoardPageProps> = ({
   const [shareRole, setShareRole] = useState<ShareableRole>('editor');
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Sprint 3 sidebars, menus & data
+  const [rightPanel, setRightPanel] = useState<'none' | 'comments' | 'history'>('none');
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [comments, setComments] = useState<BoardComment[]>([]);
+  const [members, setMembers] = useState<BoardMemberSummary[]>([]);
+  const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
 
   const undoManagerRef = useRef<Y.UndoManager | null>(null);
 
@@ -241,6 +270,53 @@ export const BoardPage: React.FC<BoardPageProps> = ({
 
   const canEdit = role === 'owner' || role === 'editor';
 
+  const refreshCommentsAndMembers = useCallback(async () => {
+    if (!token || !board) return;
+    try {
+      const [cRes, mRes] = await Promise.all([
+        api.listComments(boardId, token),
+        api.listBoardMembers(boardId, token),
+      ]);
+      setComments(cRes.comments);
+      setMembers(mRes.members);
+    } catch {
+      // Ignore transient errors
+    }
+  }, [board, boardId, token]);
+
+  useEffect(() => {
+    void refreshCommentsAndMembers();
+  }, [refreshCommentsAndMembers]);
+
+  const unresolvedCommentCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of comments) {
+      if (!c.resolved && c.object_id) {
+        counts.set(c.object_id, (counts.get(c.object_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [comments]);
+
+  const readCurrentObjects = useCallback((): BoardObject[] => {
+    const list: BoardObject[] = [];
+    doc.getMap<Y.Map<unknown>>('objects').forEach((m) => {
+      list.push(m.toJSON() as BoardObject);
+    });
+    return list;
+  }, [doc]);
+
+  const handleInsertTemplate = (templateId: TemplateId) => {
+    if (!canEdit) return;
+    const center = screenToWorld(
+      window.innerWidth / 2,
+      window.innerHeight / 2,
+      camera,
+    );
+    insertBoardTemplate(doc, templateId, center);
+    setShowTemplatesMenu(false);
+  };
+
   const handleGenerateShare = async () => {
     try {
       const res = await api.createShareLink(boardId, shareRole);
@@ -394,20 +470,143 @@ export const BoardPage: React.FC<BoardPageProps> = ({
               Share
             </button>
           )}
+
+          {canEdit && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTemplatesMenu((v) => !v);
+                  setShowExportMenu(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                Templates
+              </button>
+              {showTemplatesMenu && (
+                <div className="absolute right-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40">
+                  <button
+                    type="button"
+                    onClick={() => handleInsertTemplate('sprint-retro')}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+                  >
+                    Sprint Retro (3 columns)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInsertTemplate('user-journey')}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+                  >
+                    User Journey (4 stages)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowExportMenu((v) => !v);
+                setShowTemplatesMenu(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
+            {showExportMenu && (
+              <div className="absolute right-0 mt-2 w-40 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportBoardAsPng(readCurrentObjects(), board.title);
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+                >
+                  Export PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportBoardAsSvg(readCurrentObjects(), board.title);
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+                >
+                  Export SVG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportBoardAsPdf(readCurrentObjects(), board.title);
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+                >
+                  Export PDF
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              setRightPanel((p) => (p === 'comments' ? 'none' : 'comments'))
+            }
+            title="Comments & @Mentions"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+              rightPanel === 'comments'
+                ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>{comments.filter((c) => !c.resolved).length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setRightPanel((p) => (p === 'history' ? 'none' : 'history'))
+            }
+            title="Version History"
+            className={`p-2 rounded-lg border cursor-pointer ${
+              rightPanel === 'history'
+                ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <History className="w-4 h-4" />
+          </button>
+
+          {token && (
+            <NotificationBell
+              token={token}
+              refreshSignal={notifRefreshSignal}
+            />
+          )}
         </div>
       </header>
 
-      {/* Canvas workspace */}
-      <div className="relative flex-1 overflow-hidden">
-        <WhiteboardCanvas
-          doc={doc}
-          awareness={wsProvider.awareness}
-          canEdit={canEdit}
-          tool={tool}
-          onToolChange={setTool}
-          camera={camera}
-          onCameraChange={setCamera}
-        />
+      {/* Canvas workspace + optional right drawer */}
+      <div className="relative flex-1 flex overflow-hidden">
+        <div className="relative flex-1 overflow-hidden">
+          <WhiteboardCanvas
+            doc={doc}
+            awareness={wsProvider.awareness}
+            canEdit={canEdit}
+            tool={tool}
+            onToolChange={setTool}
+            camera={camera}
+            onCameraChange={setCamera}
+            unresolvedCommentCounts={unresolvedCommentCounts}
+            onSelectionChange={setSelectedObjectId}
+          />
 
         {/* Left Tool Dock */}
         <aside className="absolute left-4 top-1/2 -translate-y-1/2 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-lg p-1.5 flex flex-col gap-1 z-20">
@@ -467,6 +666,30 @@ export const BoardPage: React.FC<BoardPageProps> = ({
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
+        </div>
+
+        {rightPanel === 'comments' && token && (
+          <CommentsPanel
+            boardId={boardId}
+            token={token}
+            role={role}
+            comments={comments}
+            members={members}
+            selectedObjectId={selectedObjectId}
+            onCommentsChanged={() => void refreshCommentsAndMembers()}
+            onCommentCreated={() => setNotifRefreshSignal((n) => n + 1)}
+            onClose={() => setRightPanel('none')}
+          />
+        )}
+
+        {rightPanel === 'history' && token && (
+          <VersionHistoryDrawer
+            boardId={boardId}
+            token={token}
+            canEdit={canEdit}
+            onClose={() => setRightPanel('none')}
+          />
+        )}
       </div>
 
       {/* Share Modal */}

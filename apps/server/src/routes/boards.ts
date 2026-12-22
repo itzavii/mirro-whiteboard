@@ -81,6 +81,26 @@ boardsRouter.get('/', async (req, res, next) => {
 });
 
 boardsRouter.get(
+  '/:board_id/members',
+  requireBoardRole(['owner', 'editor', 'commenter', 'viewer']),
+  async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT bm.user_id, u.name, u.email, bm.role
+         FROM board_members bm
+         JOIN users u ON u.id = bm.user_id
+         WHERE bm.board_id = $1
+         ORDER BY u.name ASC`,
+        [req.params.board_id],
+      );
+      res.json({ members: result.rows });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+boardsRouter.get(
   '/:board_id',
   requireBoardRole(['owner', 'editor', 'commenter', 'viewer']),
   async (req, res, next) => {

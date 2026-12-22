@@ -20,5 +20,9 @@ export const config = {
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   jwtSecret: requireEnv('JWT_SECRET', 'mirro-local-dev-jwt-secret-change-me'),
   enableEvalHooks: process.env.ENABLE_EVAL_HOOKS === 'true',
+  compactThreshold: Math.max(
+    1,
+    Number(process.env.COMPACT_THRESHOLD ?? 50) || 50,
+  ),
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
 };

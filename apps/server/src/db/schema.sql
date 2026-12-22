@@ -44,10 +44,14 @@ CREATE TABLE IF NOT EXISTS board_snapshots (
   id BIGSERIAL PRIMARY KEY,
   board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
   version INTEGER NOT NULL DEFAULT 1,
+  label TEXT,
   state_vector BYTEA NOT NULL,
   snapshot BYTEA NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE board_snapshots
+  ADD COLUMN IF NOT EXISTS label TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_board_snapshots_board_version
   ON board_snapshots (board_id, version DESC, id DESC);
@@ -74,6 +78,9 @@ CREATE TABLE IF NOT EXISTS comments (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_comments_board_id
+  ON comments (board_id, created_at ASC);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -83,6 +90,9 @@ CREATE TABLE IF NOT EXISTS notifications (
   read BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read
+  ON notifications (user_id, read, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS ai_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

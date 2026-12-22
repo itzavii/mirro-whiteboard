@@ -28,6 +28,8 @@ interface WhiteboardCanvasProps {
   onToolChange: (tool: ToolType) => void;
   camera: Camera;
   onCameraChange: (camera: Camera) => void;
+  unresolvedCommentCounts?: Map<string, number>;
+  onSelectionChange?: (selectedId: string | null) => void;
 }
 
 type DragState =
@@ -62,6 +64,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   onToolChange,
   camera,
   onCameraChange,
+  unresolvedCommentCounts,
+  onSelectionChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -78,6 +82,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   cameraRef.current = camera;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const commentCountsRef = useRef(unresolvedCommentCounts);
+  commentCountsRef.current = unresolvedCommentCounts;
 
   const rafIdRef = useRef<number | null>(null);
 
@@ -112,6 +118,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         objectsById: objectsByIdRef.current,
         selectedId: selectedIdRef.current,
         remoteAwareness: awarenessRef.current,
+        unresolvedCommentCounts: commentCountsRef.current,
       });
     });
   }, []);
@@ -167,8 +174,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   }, [awareness, scheduleDraw]);
 
   useEffect(() => {
+    onSelectionChange?.(selectedId);
+  }, [selectedId, onSelectionChange]);
+
+  useEffect(() => {
     scheduleDraw();
-  }, [camera, selectedId, scheduleDraw]);
+  }, [camera, selectedId, unresolvedCommentCounts, scheduleDraw]);
 
   useEffect(() => {
     const container = containerRef.current;

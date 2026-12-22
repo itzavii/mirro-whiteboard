@@ -1,7 +1,11 @@
 import type {
+  BoardComment,
+  BoardMemberSummary,
   BoardRole,
+  BoardVersionSummary,
   EvalSessionResponse,
   ShareableRole,
+  UserNotification,
 } from '@mirro/shared';
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
@@ -159,6 +163,94 @@ export const api = {
     return apiFetch<{ board_id: string; role: BoardRole }>(
       `/api/share/${encodeURIComponent(token)}/join`,
       { method: 'POST' },
+    );
+  },
+  listBoardMembers(boardId: string, tokenOverride?: string) {
+    return apiFetch<{ members: BoardMemberSummary[] }>(
+      `/api/boards/${boardId}/members`,
+      {},
+      tokenOverride,
+    );
+  },
+  listVersions(boardId: string, tokenOverride?: string) {
+    return apiFetch<{ versions: BoardVersionSummary[] }>(
+      `/api/boards/${boardId}/versions`,
+      {},
+      tokenOverride,
+    );
+  },
+  createVersion(boardId: string, label?: string, tokenOverride?: string) {
+    return apiFetch<{ version: BoardVersionSummary }>(
+      `/api/boards/${boardId}/versions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(label ? { label } : {}),
+      },
+      tokenOverride,
+    );
+  },
+  restoreVersion(boardId: string, versionId: number, tokenOverride?: string) {
+    return apiFetch<{
+      restored_version: number;
+      label: string | null;
+      objects_count: number;
+    }>(
+      `/api/boards/${boardId}/versions/${versionId}/restore`,
+      { method: 'POST' },
+      tokenOverride,
+    );
+  },
+  listComments(boardId: string, tokenOverride?: string) {
+    return apiFetch<{ comments: BoardComment[] }>(
+      `/api/boards/${boardId}/comments`,
+      {},
+      tokenOverride,
+    );
+  },
+  createComment(
+    boardId: string,
+    body: string,
+    objectId?: string | null,
+    tokenOverride?: string,
+  ) {
+    return apiFetch<{ comment: BoardComment }>(
+      `/api/boards/${boardId}/comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          body,
+          ...(objectId ? { object_id: objectId } : {}),
+        }),
+      },
+      tokenOverride,
+    );
+  },
+  updateComment(
+    boardId: string,
+    commentId: string,
+    resolved?: boolean,
+    tokenOverride?: string,
+  ) {
+    return apiFetch<{ comment: BoardComment }>(
+      `/api/boards/${boardId}/comments/${commentId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(resolved === undefined ? {} : { resolved }),
+      },
+      tokenOverride,
+    );
+  },
+  listNotifications(tokenOverride?: string) {
+    return apiFetch<{
+      notifications: UserNotification[];
+      unread_count: number;
+    }>('/api/notifications', {}, tokenOverride);
+  },
+  markNotificationRead(id: string, tokenOverride?: string) {
+    return apiFetch<{ notification: UserNotification }>(
+      `/api/notifications/${id}/read`,
+      { method: 'PATCH' },
+      tokenOverride,
     );
   },
 };

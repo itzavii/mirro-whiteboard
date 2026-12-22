@@ -3,7 +3,10 @@ import express, { NextFunction, Request, Response } from 'express';
 import { config } from './config';
 import { authRouter } from './routes/auth';
 import { boardsRouter, shareRouter } from './routes/boards';
+import { commentsRouter } from './routes/comments';
 import { evalRouter } from './routes/eval';
+import { notificationsRouter } from './routes/notifications';
+import { versionsRouter } from './routes/versions';
 import { workspacesRouter } from './routes/workspaces';
 
 export function createApp() {
@@ -19,6 +22,9 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/boards', boardsRouter);
+  app.use('/api/boards', versionsRouter);
+  app.use('/api/boards', commentsRouter);
+  app.use('/api/notifications', notificationsRouter);
   app.use('/api/share', shareRouter);
 
   if (config.enableEvalHooks) {

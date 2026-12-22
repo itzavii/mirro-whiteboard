@@ -3,13 +3,16 @@ import { EventEmitter } from 'events';
 import * as Y from 'yjs';
 import {
   BoardObject,
+  BoardVersionSummary,
   CreateBoardObjectInput,
   UpdateBoardObjectInput,
 } from '@mirro/shared';
+import { config } from '../config';
 import { pool } from '../db/pool';
 
 export const HYDRATION_ORIGIN = 'hydration';
 export const REDIS_SYNC_ORIGIN = 'redis-sync';
+export const VERSION_RESTORE_ORIGIN = 'version-restore';
 
 export interface BoardUpdateEvent {
   boardId: string;
@@ -30,10 +33,19 @@ function formatOriginLabel(origin: unknown): string {
   return origin != null ? String(origin) : 'unknown';
 }
 
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  return false;
+}
+
 export class BoardDocManager extends EventEmitter {
   private docs = new Map<string, Y.Doc>();
   private loading = new Map<string, Promise<Y.Doc>>();
   private writeQueues = new Map<string, Promise<void>>();
+  private updateCounts = new Map<string, number>();
 
   async getOrLoadDoc(boardId: string): Promise<Y.Doc> {
     const existing = this.docs.get(boardId);
@@ -95,6 +107,7 @@ export class BoardDocManager extends EventEmitter {
     for (const row of updatesRes.rows) {
       Y.applyUpdate(doc, new Uint8Array(row.update_blob), HYDRATION_ORIGIN);
     }
+    this.updateCounts.set(boardId, updatesRes.rowCount ?? 0);
 
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === HYDRATION_ORIGIN) {
@@ -106,11 +119,25 @@ export class BoardDocManager extends EventEmitter {
         const prevQueue = this.writeQueues.get(boardId) ?? Promise.resolve();
         const nextQueue = prevQueue
           .then(async () => {
-            await pool.query(
+            const insertRes = await pool.query<{ id: string }>(
               `INSERT INTO board_updates (board_id, update_blob, origin)
-               VALUES ($1, $2, $3)`,
+               VALUES ($1, $2, $3)
+               RETURNING id`,
               [boardId, Buffer.from(update), originLabel],
             );
+            const insertedId = Number(insertRes.rows[0].id);
+            const nextCount = (this.updateCounts.get(boardId) ?? 0) + 1;
+            if (nextCount >= config.compactThreshold) {
+              this.updateCounts.set(boardId, 0);
+              await this.compactBoardLocked(
+                boardId,
+                doc,
+                insertedId,
+                'Auto-compaction',
+              );
+            } else {
+              this.updateCounts.set(boardId, nextCount);
+            }
           })
           .catch((err) => {
             console.error(
@@ -132,6 +159,64 @@ export class BoardDocManager extends EventEmitter {
     });
 
     return doc;
+  }
+
+  private async compactBoardLocked(
+    boardId: string,
+    doc: Y.Doc,
+    upToUpdateId: number | null,
+    label: string | null,
+  ): Promise<BoardVersionSummary> {
+    const stateVector = Buffer.from(Y.encodeStateVector(doc));
+    const snapshot = Buffer.from(Y.encodeStateAsUpdate(doc));
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const snapRes = await client.query<{
+        id: string;
+        version: number;
+        label: string | null;
+        created_at: Date;
+      }>(
+        `INSERT INTO board_snapshots (board_id, version, label, state_vector, snapshot)
+         VALUES (
+           $1,
+           COALESCE((SELECT MAX(version) FROM board_snapshots WHERE board_id = $1), 0) + 1,
+           $2,
+           $3,
+           $4
+         )
+         RETURNING id, version, label, created_at`,
+        [boardId, label, stateVector, snapshot],
+      );
+
+      if (upToUpdateId !== null) {
+        await client.query(
+          `DELETE FROM board_updates WHERE board_id = $1 AND id <= $2`,
+          [boardId, upToUpdateId],
+        );
+      } else {
+        await client.query(
+          `DELETE FROM board_updates WHERE board_id = $1 AND created_at <= $2`,
+          [boardId, snapRes.rows[0].created_at],
+        );
+      }
+
+      await client.query('COMMIT');
+      const row = snapRes.rows[0];
+      return {
+        id: Number(row.id),
+        version: row.version,
+        label: row.label,
+        created_at: row.created_at.toISOString(),
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   applyRemoteUpdate(
@@ -162,6 +247,7 @@ export class BoardDocManager extends EventEmitter {
       this.docs.delete(boardId);
     }
     this.writeQueues.delete(boardId);
+    this.updateCounts.delete(boardId);
   }
 
   isLoaded(boardId: string): boolean {
@@ -245,28 +331,121 @@ export class BoardDocManager extends EventEmitter {
     return updated;
   }
 
-  async saveSnapshot(boardId: string): Promise<number> {
+  async saveSnapshot(
+    boardId: string,
+    label: string | null = null,
+    compactUpdates = false,
+  ): Promise<BoardVersionSummary> {
     const doc = await this.getOrLoadDoc(boardId);
     await this.waitForWrites(boardId);
+
+    if (compactUpdates) {
+      this.updateCounts.set(boardId, 0);
+      return this.compactBoardLocked(boardId, doc, null, label);
+    }
 
     const stateVector = Buffer.from(Y.encodeStateVector(doc));
     const snapshot = Buffer.from(Y.encodeStateAsUpdate(doc));
 
-    const versionRes = await pool.query<{ next_version: number }>(
-      `SELECT COALESCE(MAX(version), 0) + 1 AS next_version
+    const snapRes = await pool.query<{
+      id: string;
+      version: number;
+      label: string | null;
+      created_at: Date;
+    }>(
+      `INSERT INTO board_snapshots (board_id, version, label, state_vector, snapshot)
+       VALUES (
+         $1,
+         COALESCE((SELECT MAX(version) FROM board_snapshots WHERE board_id = $1), 0) + 1,
+         $2,
+         $3,
+         $4
+       )
+       RETURNING id, version, label, created_at`,
+      [boardId, label, stateVector, snapshot],
+    );
+
+    const row = snapRes.rows[0];
+    return {
+      id: Number(row.id),
+      version: row.version,
+      label: row.label,
+      created_at: row.created_at.toISOString(),
+    };
+  }
+
+  async restoreVersion(
+    boardId: string,
+    versionIdOrNumber: number,
+  ): Promise<{ version: number; label: string | null; objectsCount: number } | null> {
+    const snapRes = await pool.query<{
+      id: string;
+      version: number;
+      label: string | null;
+      snapshot: Buffer;
+    }>(
+      `SELECT id, version, label, snapshot
        FROM board_snapshots
-       WHERE board_id = $1`,
-      [boardId],
-    );
-    const nextVersion = versionRes.rows[0].next_version;
-
-    await pool.query(
-      `INSERT INTO board_snapshots (board_id, version, state_vector, snapshot)
-       VALUES ($1, $2, $3, $4)`,
-      [boardId, nextVersion, stateVector, snapshot],
+       WHERE board_id = $1 AND (id = $2 OR version = $2)
+       ORDER BY (id = $2) DESC, version DESC
+       LIMIT 1`,
+      [boardId, versionIdOrNumber],
     );
 
-    return nextVersion;
+    if (snapRes.rowCount === 0) {
+      return null;
+    }
+
+    const targetRow = snapRes.rows[0];
+    const targetDoc = new Y.Doc();
+    Y.applyUpdate(targetDoc, new Uint8Array(targetRow.snapshot));
+
+    const liveDoc = await this.getOrLoadDoc(boardId);
+    const targetObjects = targetDoc.getMap<Y.Map<unknown>>('objects');
+    const liveObjects = liveDoc.getMap<Y.Map<unknown>>('objects');
+
+    liveDoc.transact(() => {
+      // Remove objects absent from target snapshot
+      for (const existingKey of Array.from(liveObjects.keys())) {
+        if (!targetObjects.has(existingKey)) {
+          liveObjects.delete(existingKey);
+        }
+      }
+
+      // Add or patch objects from target snapshot
+      targetObjects.forEach((targetObjMap, objId) => {
+        const targetJson = targetObjMap.toJSON();
+        const liveObjMap = liveObjects.get(objId);
+        if (!liveObjMap) {
+          const fresh = new Y.Map<unknown>();
+          for (const [k, v] of Object.entries(targetJson)) {
+            fresh.set(k, v);
+          }
+          liveObjects.set(objId, fresh);
+        } else {
+          for (const k of Array.from(liveObjMap.keys())) {
+            if (!(k in targetJson)) {
+              liveObjMap.delete(k);
+            }
+          }
+          for (const [k, v] of Object.entries(targetJson)) {
+            if (!valuesEqual(liveObjMap.get(k), v)) {
+              liveObjMap.set(k, v);
+            }
+          }
+        }
+      });
+    }, VERSION_RESTORE_ORIGIN);
+
+    const objectsCount = liveObjects.size;
+    targetDoc.destroy();
+    await this.waitForWrites(boardId);
+
+    return {
+      version: targetRow.version,
+      label: targetRow.label,
+      objectsCount,
+    };
   }
 }
 

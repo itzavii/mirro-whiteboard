@@ -14,6 +14,7 @@
     "dev:web": "npm run dev --workspace=apps/web",
     "migrate": "npm run migrate --workspace=apps/server",
     "test:sprint1": "npm run test:sprint1 --workspace=apps/server",
-    "test:sprint2": "npm run test:sprint2 --workspace=apps/server"
+    "test:sprint2": "npm run test:sprint2 --workspace=apps/server",
+    "test:sprint3": "npm run test:sprint3 --workspace=apps/server"
   }
 }

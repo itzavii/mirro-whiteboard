@@ -136,6 +136,62 @@ export const CreateShareLinkSchema = z.object({
 });
 export type CreateShareLinkInput = z.infer<typeof CreateShareLinkSchema>;
 
+// --- Version History Payloads ---
+export const CreateVersionSchema = z.object({
+  label: z.string().trim().min(1).max(120).optional(),
+});
+export type CreateVersionInput = z.infer<typeof CreateVersionSchema>;
+
+export interface BoardVersionSummary {
+  id: number;
+  version: number;
+  label: string | null;
+  created_at: string;
+}
+
+// --- Comments & Notifications Payloads ---
+export const CreateCommentSchema = z.object({
+  object_id: z.string().min(1).nullable().optional(),
+  body: z.string().trim().min(1).max(2000),
+});
+export type CreateCommentInput = z.infer<typeof CreateCommentSchema>;
+
+export const UpdateCommentSchema = z.object({
+  resolved: z.boolean().optional(),
+});
+export type UpdateCommentInput = z.infer<typeof UpdateCommentSchema>;
+
+export interface BoardComment {
+  id: string;
+  board_id: string;
+  object_id: string | null;
+  author_id: string;
+  author_name: string;
+  author_email: string;
+  body: string;
+  mentions: string[];
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface UserNotification {
+  id: string;
+  user_id: string;
+  board_id: string;
+  board_title?: string;
+  comment_id: string | null;
+  message: string;
+  read: boolean;
+  created_at: string;
+}
+
+export interface BoardMemberSummary {
+  user_id: string;
+  name: string;
+  email: string;
+  role: BoardRole;
+}
+
 // --- Eval & API Response Types ---
 export interface EvalSessionResponse {
   board_id: string;

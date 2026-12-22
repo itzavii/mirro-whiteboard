@@ -87,7 +87,7 @@ function drawGrid(
   }
 }
 
-function drawObject(
+export function drawObject(
   ctx: CanvasRenderingContext2D,
   obj: BoardObject,
   objectsById: Map<string, BoardObject>,
@@ -261,6 +261,7 @@ export interface RenderParams {
   objectsById: Map<string, BoardObject>;
   selectedId: string | null;
   remoteAwareness: AwarenessState[];
+  unresolvedCommentCounts?: Map<string, number>;
 }
 
 export function renderCanvas({
@@ -273,6 +274,7 @@ export function renderCanvas({
   objectsById,
   selectedId,
   remoteAwareness,
+  unresolvedCommentCounts,
 }: RenderParams): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#F8FAFC';
@@ -310,6 +312,31 @@ export function renderCanvas({
   for (const conn of connectors) drawObject(ctx, conn, objectsById);
   for (const obj of others) drawObject(ctx, obj, objectsById);
   ctx.restore();
+
+  // Render unresolved comment badges in screen space
+  if (unresolvedCommentCounts && unresolvedCommentCounts.size > 0) {
+    for (const obj of visibleObjects) {
+      const count = unresolvedCommentCounts.get(obj.id) ?? 0;
+      if (count <= 0) continue;
+      const b = getObjectBounds(obj, objectsById);
+      const badgePt = worldToScreen(b.x + b.w, b.y, camera);
+      const label = String(count);
+      ctx.save();
+      ctx.fillStyle = '#4F46E5';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(badgePt.x - 12, badgePt.y - 10, 22, 20, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, badgePt.x - 1, badgePt.y);
+      ctx.restore();
+    }
+  }
 
   // Render selection box + 8 resize handles in screen space for crisp 1px lines
   if (selectedId) {
