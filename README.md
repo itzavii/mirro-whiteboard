@@ -49,6 +49,7 @@ Open `http://localhost:5173` in your browser.
 | `REDIS_URL` | `redis://localhost:6379` | Yes | Redis 7 connection string (Pub/Sub + BullMQ) |
 | `JWT_SECRET` | `replace-with-strong-secret-in-production` | Yes | HMAC secret for signing JWTs |
 | `ENABLE_EVAL_HOOKS` | `true` | No | Enables `/api/eval/session` and REST object hooks (`true` / `false`) |
+| `EMBED_WORKER` | `false` | No | Runs the BullMQ AI worker inside `apps/server` (`true` for single-service free-tier deploys) |
 | `COMPACT_THRESHOLD` | `50` | No | Number of `board_updates` before automatic `board_snapshots` compaction |
 | `GEMINI_API_KEY` | *(empty)* | No | Google Gemini API key (if omitted, worker uses deterministic fallback) |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | No | Gemini model name for `generativelanguage.googleapis.com` |
@@ -120,17 +121,19 @@ npm run build          # TypeScript + Vite production build across all 4 workspa
 
 | Milestone / Feature | Documented | Implemented | Tested Locally | Verified Live |
 | :--- | :---: | :---: | :--- | :--- |
-| **M1:** Auth, Workspaces, Boards, Share Links & Server RBAC (`401`/`403`) | Yes | Yes | Automated (`test-sprint1.ts`) | Pending live deploy |
-| **M2:** Infinite 2D Canvas, 6 Object Types, Multi-Select, Viewport Culling | Yes | Yes | Typechecked & bundled (`npm run build`); interactive browser test pending | Pending live deploy |
-| **M3:** Realtime Yjs WS Sync, Awareness Cursors, `y-indexeddb` Offline Merge | Yes | Yes | Automated 6-WS + REST + offline merge (`test-sprint2.ts`) | Pending live deploy |
-| **M4:** `BYTEA` Compaction, Live Diff Version Restore, 2,000-Object Cold Load | Yes | Yes | Automated (`test-sprint3.ts`, <2s cold load) | Pending live deploy |
-| **M5:** Comments, `@mention` Autocomplete, Notifications & Viewer `403` | Yes | Yes | Automated (`test-sprint3.ts`); UI built (`npm run build`) | Pending live deploy |
-| **M6:** Async BullMQ AI (`cluster`, `diagram`, `summary`), Provider Transparency & Conflict-Safe Undo | Yes | Yes | Automated (`test-sprint4.ts`, `provider=fallback` locally) | Pending live deploy |
-| **G1:** PNG / SVG / PDF Export & Retro / User Journey Templates | Yes | Yes | Built (`tsc --noEmit && vite build`); browser download check pending | Pending live deploy |
-| **G2:** `README.md`, `ARCHITECTURE.md`, `vercel.json`, `render.yaml`, Dockerfiles | Yes | Yes | Security & git hygiene audit passed | Pending live deploy |
-| **Bonus 1:** Redis Pub/Sub Multi-Instance Scaling (`instanceId` loop guard) | Yes | Yes | Automated cross-instance Redis relay (`test-sprint2.ts`) | Pending live deploy |
-| **Bonus 2:** AI System Critique Comments (`comments` table + live refresh) | Yes | Yes | Automated (`test-sprint4.ts`) | Pending live deploy |
-| **Bonus 3:** Voice-to-Sticky Notes (Web Speech API) | Yes | Yes | Typechecked & bundled (`npm run build`); requires mic browser | Pending live deploy |
+| **M1:** Auth, Workspaces, Boards, Share Links & Server RBAC (`401`/`403`) | Yes | Yes | Automated (`test-sprint1.ts`) | Signed off ([QA_SIGN_OFF.md](QA_SIGN_OFF.md)): Quick Demo Login, share links & Render `403` (`36254b6`, `398e25a`, `b59da3f`) |
+| **M2:** Infinite 2D Canvas, 6 Object Types, Multi-Select, Viewport Culling | Yes | Yes | Typechecked & bundled (`npm run build`) | Signed off: live Vercel canvas + `820x720` header/pill responsiveness (`36254b6`, `398e25a`) |
+| **M3:** Realtime Yjs WS Sync, Awareness Cursors, `y-indexeddb` Offline Merge | Yes | Yes | Automated 6-WS + REST + offline merge (`test-sprint2.ts`) | Signed off: live WS connection (`Live` pill) on Vercel/Render (`36254b6`); multi-client offline merge verified locally |
+| **M4:** `BYTEA` Compaction, Live Diff Version Restore, 2,000-Object Cold Load | Yes | Yes | Automated (`test-sprint3.ts`, <2s cold load) | Live DB persistence active on Render; 2k benchmark & version restore verified locally |
+| **M5:** Comments, `@mention` Autocomplete, Notifications & Viewer `403` | Yes | Yes | Automated (`test-sprint3.ts`); UI built (`npm run build`) | Signed off: `Enter` / `Shift+Enter` submit (`POST .../comments` `201`) live (`36254b6`); mentions/notifications verified locally |
+| **M6:** Async BullMQ AI (`cluster`, `diagram`, `summary`), Provider Transparency & Conflict-Safe Undo | Yes | Yes | Automated (`test-sprint4.ts`, `provider=fallback` locally) | Signed off (`36254b6`, `398e25a`): `Summarize` via `Gemini`, `Diagram` auto-pan + `Heuristic Fallback` on upstream `503`, RBAC `403`, SSE route fix |
+| **G1:** PNG / SVG / PDF Export & Retro / User Journey Templates | Yes | Yes | Built (`tsc --noEmit && vite build`) | Signed off: non-overlapping Retro & User Journey templates live (`36254b6`); export download pending manual check |
+| **G2:** `README.md`, `ARCHITECTURE.md`, `vercel.json`, `render.yaml`, Dockerfiles | Yes | Yes | Security & git hygiene audit passed | Signed off: live on Vercel + Render (`36254b6`, `398e25a`, `b59da3f`) |
+| **Bonus 1:** Redis Pub/Sub Multi-Instance Scaling (`instanceId` loop guard) | Yes | Yes | Automated cross-instance Redis relay (`test-sprint2.ts`) | Verified locally; production runs single Render web instance (`EMBED_WORKER=true`) |
+| **Bonus 2:** AI System Critique Comments (`comments` table + live refresh) | Yes | Yes | Automated (`test-sprint4.ts`) | Verified locally; `ai-facilitator@mirro.local` author seeded in live DB |
+| **Bonus 3:** Voice-to-Sticky Notes (Web Speech API) | Yes | Yes | Typechecked & bundled (`npm run build`) | Deployed on Vercel; requires mic-enabled browser |
+
+See [QA_SIGN_OFF.md](QA_SIGN_OFF.md) for live deployment URLs, Phase 1–4 smoke evidence (commits `36254b6`, `398e25a`, `b59da3f`), and safe DB cleanup SQL.
 
 ---
 
